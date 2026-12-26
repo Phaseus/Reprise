@@ -44,6 +44,10 @@ public static class MediaInspector
         }
     }
 
+    // Packaging replays a plan against a known bank. Nearby loose files may themselves be replacements.
+    internal static MediaAnalysis MatchBankOnly(BankReport bank, CancellationToken token) =>
+        new MediaIndex().Match(bank, bank.Music!, token);
+
     private sealed class MediaIndex
     {
         private const int MaxFiles = 250_000;
@@ -51,6 +55,8 @@ public static class MediaInspector
         private readonly string root;
         private readonly int fileCount;
         private readonly int nonNumeric;
+
+        public MediaIndex() => root = string.Empty;
 
         public MediaIndex(string root, CancellationToken token)
         {

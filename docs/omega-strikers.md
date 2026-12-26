@@ -1,6 +1,6 @@
 # Omega Strikers — SoundBank evidence
 
-**Offline findings only.** The extracted music bank stores clip lengths, segment lengths and markers separately. These values can differ for the same piece of music. Phase 6 verifies separate copies with newly encoded media. The cause of the reported cutoffs and silence remains unverified. In-game playback has not been tested.
+**Offline findings only.** The extracted music bank stores clip lengths, segment lengths and markers separately. These values can differ for the same piece of music. Phase 7 verifies both packaged variants offline. The cause of the reported cutoffs and silence remains unverified. In-game listening results are pending.
 
 ## Scope and method
 
@@ -222,7 +222,35 @@ from Reprise's built-in metadata verification.
 The original intro data starts at offset 152 and the generated WAV-based
 intro data starts at 118. Decoding both layouts offline leaves engine
 compatibility unresolved. The original BKHD hash field is still present.
-No asset was installed, packaged or tested in the game.
+Phase 6 itself did not package or install any assets.
+
+## Phase 7 archive evidence
+
+The local Steam installation reports build 27208241. Its UFS manifest
+contains `OmegaStrikers/Content/WwiseAudio/Event/mus.bnk` and numeric
+`Media/<id>.wem` paths under that same audio directory for all 45
+resolved source IDs. UnrealPak's base archive listing shows a `../../../`
+mount. The archive SHA-1 entries for the bank and intro match the extracted
+files. The existing S4 music mod uses Pak v3 with a mount ending in
+`WwiseAudio/Media/`. Its 25 entries include the Round One theme.
+
+**The missing original theme is present in the base Pak.** Its uncompressed
+13,059,599-byte entry matches the bank's media size. Reading the header
+and checking the payload against the archive checksum confirms the original
+Vorbis format, stereo at 48 kHz with 9,523,200 frames (198,400 ms).
+This supports the format chosen in Phase 6. The separate extraction still
+lacks the numeric theme WEM.
+
+The [package writer](mod-packaging.md) produced two 3,412,169-byte Pak v3
+archives from the WAV conversion. UnrealPak from UE 5.1 reported both
+healthy with all three files checked. The listed paths match the base
+manifest after mount resolution. Extracted bytes matched each Phase 6 file
+by SHA-256. Rebuilding produced identical archives. Only the loop fields
+differ between the payload banks. The two WEMs are identical across variants.
+
+These checks establish archive integrity and the intended paths. They do
+not establish mount priority, acceptance of the changed bank, game-issued
+Seek behavior or audible loop quality. Record the manual results separately.
 
 ## Interpretation and next test
 

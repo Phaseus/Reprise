@@ -2,10 +2,10 @@
 A Wwise audio bank manager for video game modding.
 
 Reprise is an independent, open-source project aimed at making music replacement
-accessible while preserving looping and interactive playback. Phase 6 adds
-**experimental replacement audio conversion**. Reprise can create a new
-bank copy and matching Vorbis WEMs for offline testing. Playback, deployment
-and the Avalonia interface are planned.
+accessible while preserving looping and interactive playback. Phase 7 adds
+**experimental Omega Strikers mod packaging**. Reprise can create a new
+bank copy, matching Vorbis WEMs and an isolated Windows Pak. Playback,
+deployment and the Avalonia interface are planned.
 
 ## Build and test
 
@@ -161,8 +161,22 @@ dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/round-one/mu
 
 Reprise checks the generated WEMs and updates the bank copy using measured
 frame counts and applicable media byte sizes. **Use these files offline.**
-Game packaging and playback remain unverified. See the
+In-game loading and playback remain unverified. See the
 [conversion guide](docs/audio-conversion.md) for requirements and limits.
+
+## Package a test mod
+
+Use a complete conversion folder, the original extracted music bank and a
+new filename outside the installation. The current profile accepts the
+verified Omega Strikers bank revision only. The writer uses .NET directly.
+
+```powershell
+dotnet run --project src/Reprise.Cli -- package "path/to/TestOutput/round-one" --original-bank "path/to/Event/mus.bnk" --output "path/to/TestOutput/OmegaStrikers-Windows_Reprise_P.pak" --json
+```
+
+Reprise checks the generated bank against the original and verifies all
+archive entries before publishing. It never installs the mod. See the
+[packaging guide and manual listening test](docs/mod-packaging.md).
 
 ## Planned desktop settings
 
@@ -178,7 +192,7 @@ In-game playback, timing behavior and compatibility with other builds remain
 unverified. See the [format notes](docs/soundbank-inspection.md) and
 [Omega Strikers investigation](docs/omega-strikers.md).
 
-- `src/Reprise.Core` handles inspection, simulation, conversion and bank writing.
+- `src/Reprise.Core` handles inspection, simulation, conversion, bank writing and packaging.
 - `src/Reprise.Cli` formats text and JSON reports.
 - `tests/Reprise.Core.Tests` contains xUnit tests and synthetic fixtures.
 

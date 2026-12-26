@@ -14,6 +14,7 @@ const string usage = """
            Reprise.Cli convert <bank> <source-id> <audio-file> --output <new-directory>
                               --ffmpeg <executable> --wwise-console <executable>
                               [--intro <source-id> [--loop-full]] [--media-root <directory>] [--json]
+           Reprise.Cli package <conversion-directory> --original-bank <mus.bnk> --output <new.pak> [--json]
     """;
 if (args is ["--help"] or ["-h"])
 {
@@ -22,7 +23,7 @@ if (args is ["--help"] or ["-h"])
 }
 uint sourceId = 0;
 bool usesAudio = args.Length > 0 && args[0] is "simulate" or "patch" or "convert";
-if (args is not ["inspect" or "wem" or "audio" or "simulate" or "patch" or "convert", _, ..] || !IsPath(args[1]) ||
+if (args is not ["inspect" or "wem" or "audio" or "simulate" or "patch" or "convert" or "package", _, ..] || !IsPath(args[1]) ||
     (usesAudio && (args.Length < 4 || !IsId(args[2], out sourceId) || !IsPath(args[3]))))
 {
     Console.Error.WriteLine(usage);
@@ -34,6 +35,7 @@ uint? introId = null;
 var flags = new HashSet<string>();
 string? mediaRoot = null;
 string? destination = null;
+string? originalBank = null;
 string? ffmpeg = null, console = null;
 for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
 {
@@ -44,7 +46,9 @@ for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
         "--music" or "--media" => command == "inspect",
         "--media-root" => command == "inspect" || usesAudio,
         "--intro" => usesAudio,
-        "--output" or "--loop-full" => command is "patch" or "convert",
+        "--output" => command is "patch" or "convert" or "package",
+        "--original-bank" => command == "package",
+        "--loop-full" => command is "patch" or "convert",
         "--dry-run" => command == "patch",
         "--ffmpeg" or "--wwise-console" => command == "convert",
         _ => false
@@ -63,7 +67,7 @@ for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
         }
         introId = id;
     }
-    if (flag is "--media-root" or "--output" or "--ffmpeg" or "--wwise-console")
+    if (flag is "--media-root" or "--output" or "--ffmpeg" or "--wwise-console" or "--original-bank")
     {
         if (++i >= args.Length || !IsPath(args[i]))
         {
@@ -73,6 +77,7 @@ for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
         switch (flag)
         {
             case "--output": destination = args[i]; break;
+            case "--original-bank": originalBank = args[i]; break;
             case "--ffmpeg": ffmpeg = args[i]; break;
             case "--wwise-console": console = args[i]; break;
             default: mediaRoot = args[i]; break;
@@ -81,6 +86,7 @@ for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
 }
 
 if ((command == "patch" && flags.Contains("--dry-run") == (destination != null)) ||
+    (command == "package" && (destination == null || originalBank == null)) ||
     (command == "convert" && (destination == null || ffmpeg == null || console == null)) ||
     (flags.Contains("--loop-full") && introId == null))
 {
@@ -106,7 +112,12 @@ int exitCode = 0;
 try
 {
     output?.WriteStartArray();
-    if (command == "convert")
+    if (command == "package")
+    {
+        var report = await OmegaStrikersPackage.CreateAsync(args[1], originalBank!, destination!, cancellation.Token);
+        await WriteReport(report, PrintPackage, false);
+    }
+    else if (command == "convert")
     {
         var request = new ConversionRequest(args[1], sourceId, args[3], destination!, ffmpeg!, console!,
             introId, flags.Contains("--loop-full"), mediaRoot);
@@ -152,7 +163,7 @@ catch (OperationCanceledException)
 }
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
 {
-    if (command is "patch" or "convert" && output != null)
+    if (command is "patch" or "convert" or "package" && output != null)
         JsonSerializer.Serialize(output, new { hasErrors = true, error = ex.Message }, options);
     Console.Error.WriteLine($"Cannot {command} {args[1]}: {ex.Message}");
     exitCode = 1;
@@ -166,6 +177,20 @@ return exitCode;
 static bool IsPath(string path) => !string.IsNullOrWhiteSpace(path) && !path.StartsWith("--", StringComparison.Ordinal);
 static bool IsId(string value, out uint id) =>
     uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id != 0;
+
+static void PrintPackage(PackageReport report)
+{
+    Console.WriteLine($"Verified Omega Strikers package: {report.OutputPath}");
+    Console.WriteLine($"  {report.Size} bytes  SHA-256 {report.Sha256}");
+    if (report.IntroId is uint intro)
+        Console.WriteLine($"  Intro {intro}  {report.IntroMs:0.######} ms  " +
+            (report.RepeatFullSong ? "Repeat full song" : "Repeat theme only"));
+    Console.WriteLine($"  Main {report.SourceId}  {report.MainMs:0.######} ms");
+    foreach (var file in report.Files)
+        Console.WriteLine($"  {file.Path}  {file.Size} bytes  SHA-256 {file.Sha256}");
+    foreach (string warning in report.Warnings)
+        Console.WriteLine($"  Note: {warning}");
+}
 
 static void PrintConversion(ConversionReport report)
 {

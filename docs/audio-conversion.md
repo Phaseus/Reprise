@@ -2,8 +2,9 @@
 
 `convert` creates a new folder containing a copy of one v145 SoundBank and
 one or two loose Vorbis WEMs named by source ID. This is an **offline test
-set**. Keep it outside the installation. Packaging, game loading, the BKHD
-hash and seamless playback remain unverified.
+set**. Keep it outside the installation. The [packaging command](mod-packaging.md)
+uses this folder as input. Game loading, the BKHD hash and seamless playback
+remain unverified.
 
 ## Run a conversion
 
