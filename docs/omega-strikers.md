@@ -116,6 +116,53 @@ This control measures file decoding. It does not exercise Wwise scheduling,
 the game, audio output latency or interactive transitions. Source 477004663
 is a useful first runtime test because its file, segment and cue span differ.
 
+## Phase 4 Round One
+
+The reported gameplay sequence starts the Intro during the transition from
+character selection, continues into Map Theme, then repeats only Map Theme.
+The extracted bank contains the following matching records. The game state
+and audible transition have not been independently observed.
+
+Event 712897226 and Play action 862354897 lead through switch 391551614,
+key 435424341, to playlist **461482661**. Its children array lists the theme
+first. Its playlist records explicitly sequence the intro first.
+
+| Role | Item ID | Source ID | Segment ID | Record offset | Stored loop |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Continuous group | 302844681 | — | — | 8001 | 1 |
+| Intro | 1048285168 | 128186285 | 746645113 | 8031 | 1 |
+| Map Theme | 608444530 | 423360369 | 249751223 | 8061 | 0 |
+
+The rule at 7933 uses ExitMarker synchronization, entry type 0 and zero
+fade durations and offsets. Both clips have zero play and trim offsets.
+Their first markers are at zero and final markers match segment duration.
+The Intro WEM confirms 644,800 frames at 48 kHz, or 13,433.333333 ms.
+The theme clip and segment each store 198,400 ms. The original theme WEM
+has no numeric filename match in this extraction.
+
+The [paired simulation](replacement-simulation.md#repeating-the-full-song-across-two-segments)
+proposes playing each leaf once and repeating the group. For the three
+supplied stereo files at 44.1 kHz the original boundary maps to input frame
+592,410. FFprobe frame counts agree with the metadata readers on these files.
+
+| Test input | Frames | Proposed theme duration (ms) | Potential gap in unchanged theme slot (ms) |
+| --- | ---: | ---: | ---: |
+| MP3 | 8,560,512 | 180,682.585 | 17,717.415 |
+| 32-bit float WAV | 8,560,512 | 180,682.585 | 17,717.415 |
+| Ogg Vorbis | 8,588,288 | 181,312.426 | 17,087.574 |
+
+Equal frame counts do not prove that two files have identical sound.
+These values assume no resampling or encoder drift. No source audio,
+playlist field or cue has been changed. Confirm the original theme asset
+and record the intro-to-theme and first repeat boundaries in an unmodified
+session before a separate test with generated copies. Verify that the game
+does not switch away, issue another Seek or restart the event at either
+boundary. Check for clicks, silence, repeated opening audio and timing drift
+over multiple cycles.
+
+The [planned per-song setting](game-specific-settings.md#per-song-loop-behavior)
+keeps the original theme-only loop available for songs with a distinct intro.
+
 ## Interpretation and next test
 
 The first and last markers are plausible entry and exit cues. [Audiokinetic's description of pre-entry and post-exit regions](https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf#page=157) explains why transition settings matter. The bytes alone cannot establish which regions play. Additional variables include the event's relative seek value of approximately 0.95 at 20649 and a playback-speed curve on the switch driven by real-time parameter **238447171**. The actual switch key, parameter values, transition choices and game-issued commands during playback are unknown.

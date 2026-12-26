@@ -80,12 +80,14 @@ internal static class MusicFixture
         w.Write(-2);
     }));
 
-    private static void Node(BinaryWriter w, uint parent, uint child, bool curve = false)
+    private static void Node(BinaryWriter w, uint parent, uint child, bool curve = false, uint? second = null)
     {
         w.Write((byte)0);
         NodeBase(w, parent, curve);
-        w.Write(1u);
+        w.Write(second == null ? 1u : 2u);
         w.Write(child);
+        if (second is uint other)
+            w.Write(other);
         w.Write(1000.0);
         w.Write(0.0);
         w.Write(120f);
@@ -94,15 +96,16 @@ internal static class MusicFixture
     }
 
     internal static byte[] Segment(double duration = 1188.125, double exit = 1100, uint count = 2,
-        bool terminate = true, uint parent = 40) => Item(10, 50, Bytes(w =>
+        bool terminate = true, uint parent = 40, uint id = 50, uint track = 123,
+        double entry = 50.125) => Item(10, id, Bytes(w =>
     {
-        Node(w, parent, 123);
+        Node(w, parent, track);
         w.Write(duration);
         w.Write(count);
         if (count == 0)
             return;
         w.Write(55u);
-        w.Write(50.125);
+        w.Write(entry);
         w.Write("in\0"u8);
         w.Write(56u);
         w.Write(exit);
@@ -111,20 +114,20 @@ internal static class MusicFixture
             w.Write((byte)0);
     }));
 
-    private static void Rules(BinaryWriter w, uint sync, bool transitionObject = false)
+    private static void Rules(BinaryWriter w, uint sync, bool transitionObject = false, bool seamless = false)
     {
         w.Write(1u);
         w.Write(1u);
         w.Write(uint.MaxValue);
         w.Write(1u);
-        w.Write(50u);
-        w.Write(100);
+        w.Write(seamless ? uint.MaxValue : 50u);
+        w.Write(seamless ? 0 : 100);
         w.Write(4u);
-        w.Write(-30);
+        w.Write(seamless ? 0 : -30);
         w.Write(sync);
         w.Write(0u);
         w.Write(true);
-        w.Write(250);
+        w.Write(seamless ? 0 : 250);
         w.Write(4u);
         w.Write(0);
         w.Write(0u);
@@ -134,6 +137,40 @@ internal static class MusicFixture
         w.Write(false);
         w.Write(false);
         w.Write(transitionObject);
+    }
+
+    internal static byte[] Pair(short themeLoop = 0, bool seamless = true)
+    {
+        byte[] LeafTrack(uint id, uint parent, uint source, double duration) => Item(11, id, Bytes(w =>
+        {
+            w.Write(Track(source, duration, sourceId: source, beginTrim: 0)[9..]);
+            w.Write(0u);
+            NodeBase(w, parent);
+            w.Write(new byte[5]);
+        }));
+
+        byte[] sequence = Item(13, 40, Bytes(w =>
+        {
+            // Child order is deliberately opposite the playlist playback order.
+            Node(w, 30, 51, second: 50);
+            Rules(w, 7, seamless: seamless);
+            w.Write(3u);
+            void Entry(uint segment, uint item, short loops)
+            {
+                w.Write(segment);
+                w.Write(item);
+                w.Write(segment == 0 ? 2u : 0);
+                w.Write(segment == 0 ? 0 : -1);
+                w.Write(loops);
+                w.Write(new byte[12]);
+            }
+            Entry(0, 400, 1);
+            Entry(50, 401, 1);
+            Entry(51, 402, themeLoop);
+        }));
+        return [.. Header(), .. Objects(Event(20), Action(), Switch(), sequence,
+            Segment(100.125, 100.125, entry: 0), LeafTrack(123, 50, 57, 100.125),
+            Segment(500, 500, id: 51, track: 124, entry: 0), LeafTrack(124, 51, 58, 500))];
     }
 
     internal static byte[] Playlist(uint childCount = 1, bool transitionObject = false) => Item(13, 40, Bytes(w =>

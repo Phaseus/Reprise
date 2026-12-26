@@ -2,8 +2,8 @@
 A Wwise audio bank manager for video game modding.
 
 Reprise is an independent, open-source project aimed at making music replacement
-accessible while preserving looping and interactive playback. Phase 3 adds
-WEM discovery and metadata comparison to the **read-only SoundBank inspector**.
+accessible while preserving looping and interactive playback. Phase 4 adds
+replacement audio analysis and timing simulation to the **read-only SoundBank inspector**.
 It does not play, convert, modify or export audio. The Avalonia desktop
 interface is planned.
 
@@ -108,6 +108,30 @@ text output. Missing, ambiguous, unsupported bank comparisons and mismatches
 are findings and can return exit code 0. Invalid selected files produce errors.
 Review [media matching and format limits](docs/media-inspection.md) before
 interpreting a match. Keep reports private if they include local paths.
+
+## Preview a replacement
+
+Use `audio` to inspect MP3, Ogg Vorbis or WAV input. Use `simulate` with
+a source ID from `inspect --media` to compare a replacement against its
+existing slot. Both accept an audio file or a directory of alternatives.
+
+```powershell
+dotnet run --project src/Reprise.Cli -- audio "path/to/replacement-audio"
+dotnet run --project src/Reprise.Cli -- simulate "path/to/extracted" 477004663 "path/to/song.wav"
+dotnet run --project src/Reprise.Cli -- simulate "path/to/extracted" 423360369 "path/to/song.ogg" --intro 128186285 --json
+```
+
+The last example models Round One. It divides one song at the original
+intro duration and previews repeating the entire two-part sequence. The
+first source ID is the map theme. The `--intro` value identifies its opening.
+Read the [timing assumptions and supported layouts](docs/replacement-simulation.md)
+before interpreting predicted cutoff or silence. Reprise writes no changes.
+
+## Planned desktop settings
+
+The [game-specific settings plan](docs/game-specific-settings.md) covers
+per-song loop choices for configured games, including whether Round One
+repeats just the map theme or the entire song.
 
 ## Compatibility and project layout
 

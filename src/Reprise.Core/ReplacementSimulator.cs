@@ -1,0 +1,222 @@
+using System.Runtime.CompilerServices;
+
+namespace Reprise.Core;
+
+/// <summary>All times are nominal milliseconds, before game commands and playback-speed changes.</summary>
+public sealed record TimingProposal(double SourceDurationMs, double ClipEndMs, double SegmentDurationMs,
+    double EntryMs, double ExitMs);
+
+public sealed record PartPreview(uint SourceId, uint SegmentId, uint TrackId, MediaStatus OriginalMediaStatus,
+    WemMetadata? OriginalMedia, long StartSample, long EndSampleExclusive, double ReplacementDurationMs,
+    double SourceDurationMs, double SourceDeltaMs, double ClipStartMs, double ClipEndMs,
+    double SegmentDurationMs, double? EntryMs, double? ExitMs, double PotentialCutoffMs, double PotentialSilenceMs,
+    TimingProposal? Proposed, string? ProposalBlocked);
+
+public sealed record LoopSetting(uint ItemId, short StoredLoop, short ProposedLoop);
+
+/// <summary>Models a continuous two-segment playlist with both leaves played once per group iteration.</summary>
+public sealed record SequencePreview(uint PlaylistId, uint SwitchKey, long SplitSample, double SplitMs,
+    LoopSetting Group, LoopSetting Intro, LoopSetting Theme);
+
+public sealed record SimulationReport(string BankPath, uint SourceId, ReplacementReport? Replacement,
+    PartPreview? Main, PartPreview? Intro, SequencePreview? Sequence, IReadOnlyList<string> Warnings,
+    string? Error)
+{
+    public bool HasErrors => Error != null;
+}
+
+public static class ReplacementSimulator
+{
+    public static async IAsyncEnumerable<SimulationReport> SimulateAsync(string bankPath, uint sourceId,
+        string replacementPath, uint? introId = null, string? mediaRoot = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        bool found = false;
+        await foreach (var bank in MediaInspector.InspectAsync(bankPath, mediaRoot, cancellationToken))
+        {
+            if (bank.HasErrors)
+            {
+                found = true;
+                yield return Failure(bank.Path, sourceId, null,
+                    bank.Diagnostics.First(d => d.Severity == Severity.Error).Message);
+                continue;
+            }
+            if (bank.Music == null || !bank.Music.Routes.Any(r => r.SourceId == sourceId))
+                continue;
+
+            found = true;
+            await foreach (var audio in ReplacementAudioInspector.InspectAsync(replacementPath, cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (audio.Metadata == null)
+                {
+                    yield return Failure(bank.Path, sourceId, audio, audio.Diagnostic!.Message);
+                    continue;
+                }
+                SimulationReport result;
+                try
+                {
+                    result = Preview(bank, sourceId, introId, audio);
+                }
+                catch (InvalidDataException ex)
+                {
+                    result = Failure(bank.Path, sourceId, audio, ex.Message);
+                }
+                yield return result;
+            }
+        }
+        if (!found)
+            yield return Failure(bankPath, sourceId, null, $"No resolved Play route for source {sourceId}. Inspect with --music.");
+    }
+
+    private static SimulationReport Failure(string path, uint id, ReplacementReport? audio, string message) =>
+        new(path, id, audio, null, null, null, [], message);
+
+    private sealed record Target(MusicRoute Route, MusicNode Segment, MusicClip Clip,
+        MediaStatus Status, WemMetadata? Original, bool Shared);
+
+    private static Target Resolve(BankReport bank, uint source)
+    {
+        var music = bank.Music!;
+        var media = bank.MediaAnalysis!;
+        var candidates = media.Comparisons.Where(c => c.SourceId == source).Take(2).ToArray();
+        if (candidates.Length != 1)
+            throw new InvalidDataException($"Source {source} needs exactly one resolved Play route in this bank.");
+
+        var match = candidates[0];
+        var route = music.Routes[match.RouteIndex];
+        var node = music.Nodes.Single(n => n.Id == route.SegmentId);
+        var clip = bank.Clips.Single(c => c.Offset == route.ClipOffset);
+        var lookup = media.Lookups.Single(l => l.SourceId == source && l.StreamType == match.StreamType);
+        var track = music.Tracks.Single(t => t.Id == route.TrackId);
+        bool shared = node.Children.Count != 1 || track.ParentId != node.Id ||
+            bank.Clips.Count(c => c.TrackId == route.TrackId) != 1 ||
+            bank.Sources.Count(s => s.SourceId == source) != 1 ||
+            music.Nodes.Count(n => n.Timing != null && n.Children.Contains(route.TrackId)) != 1;
+        return new(route, node, clip, match.Status, lookup.Selected?.Metadata, shared);
+    }
+
+    private static SimulationReport Preview(BankReport bank, uint sourceId, uint? introId, ReplacementReport audio)
+    {
+        var metadata = audio.Metadata!;
+        var main = Resolve(bank, sourceId);
+        var warnings = new List<string>
+        {
+            "Fixed clip window at normal speed. Seek, automation, transitions and game commands can change playback."
+        };
+        if (bank.Music!.Actions.Any(a => a.Kind == "Seek"))
+            warnings.Add("This bank contains Seek actions. Their runtime use is unknown.");
+
+        long split = 0;
+        PartPreview? intro = null;
+        SequencePreview? sequence = null;
+        if (introId is uint id)
+        {
+            var first = Resolve(bank, id);
+            sequence = PlanSequence(bank.Music, first, main, metadata);
+            split = sequence.SplitSample;
+            intro = Compare(first, metadata, 0, split, warnings);
+            warnings.Add("The split preserves the original intro length to the nearest input frame. Musical alignment and seamless playback are unverified.");
+        }
+
+        var theme = Compare(main, metadata, split, metadata.SampleCount, warnings);
+        if (intro != null && (intro.Proposed == null || theme.Proposed == null))
+        {
+            sequence = null;
+            intro = WithholdPair(intro);
+            theme = WithholdPair(theme);
+            warnings.Add("The paired timing proposal is incomplete. No timing or loop change is proposed.");
+        }
+        return new(bank.Path, sourceId, audio, theme, intro, sequence, warnings, null);
+    }
+
+    private static PartPreview WithholdPair(PartPreview part) =>
+        part with { Proposed = null, ProposalBlocked = part.ProposalBlocked ?? "The other part cannot be adjusted." };
+
+    private static PartPreview Compare(Target target, ReplacementMetadata audio, long start, long end,
+        List<string> warnings)
+    {
+        var route = target.Route;
+        var timing = target.Segment.Timing!;
+        var clip = target.Clip;
+        if (route.ClipStartMs is not double clipStart || route.ClipEndMs is not double clipEnd ||
+            !double.IsFinite(clipEnd - clipStart))
+            throw new InvalidDataException($"Source {route.SourceId} has no usable clip window.");
+        double replacement = (end - start) * 1000.0 / audio.SampleRateHz;
+        double delta = replacement - route.SourceDurationMs;
+        if (target.Status != MediaStatus.Matched)
+            warnings.Add($"Source {route.SourceId} original WEM status is {target.Status}. Comparison uses bank timing only.");
+        if (target.Original is { } original &&
+            (original.SampleRateHz != audio.SampleRateHz || original.Channels != audio.Channels))
+            warnings.Add($"Source {route.SourceId} has a different sample rate or channel count. Conversion is not simulated.");
+
+        // Keep both signed trims and the original start. A very short file can exhaust the entire slot.
+        double newEnd = clipEnd + delta;
+        double newSegment = timing.DurationMs + delta;
+        double? newExit = timing.ExitCandidateMs + delta;
+        string? blocked = null;
+        if (target.Status is not (MediaStatus.Matched or MediaStatus.Missing))
+            blocked = "Original media is ambiguous, unsupported or inconsistent.";
+        else if (target.Shared)
+            blocked = "Shared media, parent conflict or multiple tracks/clips need manual review.";
+        else if (timing.Markers.Count != 2)
+            blocked = "Exactly two ordered cue candidates are required.";
+        else if (clip.BeginTrimMs < 0 || clip.EndTrimMs > 0 || clip.EventId != 0)
+            blocked = "Repeat trims or event clips are outside this timing model.";
+        else if (!double.IsFinite(newEnd) || !double.IsFinite(newSegment) || !double.IsFinite(newExit!.Value) ||
+            newEnd <= clipStart || newSegment <= 0 || newExit <= timing.EntryCandidateMs || newExit > newSegment)
+            blocked = "The replacement cannot accommodate the original trims or cue boundaries.";
+
+        var proposal = blocked == null ? new TimingProposal(replacement, newEnd, newSegment,
+            timing.EntryCandidateMs!.Value, newExit!.Value) : null;
+        return new(route.SourceId, route.SegmentId, route.TrackId, target.Status, target.Original,
+            start, end, replacement, route.SourceDurationMs, delta, clipStart, clipEnd, timing.DurationMs,
+            timing.EntryCandidateMs, timing.ExitCandidateMs, Math.Max(0, delta),
+            Math.Min(Math.Max(0, -delta), clipEnd - clipStart), proposal, blocked);
+    }
+
+    private static SequencePreview PlanSequence(MusicHierarchy music, Target first, Target main,
+        ReplacementMetadata audio)
+    {
+        var a = first.Route;
+        var b = main.Route;
+        if (a.SourceId == b.SourceId || a.EventId != b.EventId || a.ActionId != b.ActionId ||
+            a.Steps is not [var switchA, var itemA] || b.Steps is not [var switchB, var itemB] ||
+            switchA != switchB || switchA.SwitchKey is not uint key || itemA.ContainerId != itemB.ContainerId)
+            throw new InvalidDataException("Choose distinct intro and theme sources under the same switch and playlist.");
+
+        var playlist = music.Nodes.Single(n => n.Id == itemA.ContainerId);
+        if (playlist.Playlist is not [var group, var intro, var theme] || group.Mode != 0 ||
+            group.ChildCount != 2 || group.Loop != 1 || intro.Loop != 1 || theme.Loop != 0 ||
+            group.SegmentId != 0 || intro.Mode != -1 || theme.Mode != -1 ||
+            intro.ItemId == theme.ItemId || group.ItemId == intro.ItemId || group.ItemId == theme.ItemId ||
+            intro.ItemId != itemA.PlaylistItemId || theme.ItemId != itemB.PlaylistItemId ||
+            intro.SegmentId != a.SegmentId || theme.SegmentId != b.SegmentId ||
+            playlist.Playlist.Any(i => i.LoopMin != 0 || i.LoopMax != 0 || i.Shuffle) ||
+            playlist.Children.Count != 2 || playlist.ParentId != switchA.ContainerId ||
+            first.Segment.ParentId != playlist.Id || main.Segment.ParentId != playlist.Id)
+            throw new InvalidDataException("Expected an ordered continuous playlist with a one-shot intro and repeating theme.");
+
+        if (playlist.Rules is not [var rule] || rule.SyncType != 7 || rule.EntryType != 0 ||
+            rule.MatchCueName || rule.JumpType != 0 || rule.JumpToId != 0 ||
+            rule.SourceCueFilter != 0 || rule.DestinationCueFilter != 0 ||
+            rule.SourceIds is not [uint.MaxValue] || rule.DestinationIds is not [uint.MaxValue] ||
+            rule.FadeIn.DurationMs != 0 || rule.FadeOut.DurationMs != 0 ||
+            rule.FadeIn.OffsetMs != 0 || rule.FadeOut.OffsetMs != 0 ||
+            !FullSpan(first) || !FullSpan(main))
+            throw new InvalidDataException("Paired previews require full-span clips, boundary cues and a zero-fade exit-marker transition.");
+
+        double frames = a.SegmentDurationMs * audio.SampleRateHz / 1000.0;
+        if (frames < 0.5 || frames >= audio.SampleCount - 0.5)
+            throw new InvalidDataException("Replacement must contain both the intro and at least one theme frame.");
+        long split = (long)Math.Round(frames, MidpointRounding.AwayFromZero);
+        return new(playlist.Id, key, split, split * 1000.0 / audio.SampleRateHz,
+            new(group.ItemId, group.Loop, 0), new(intro.ItemId, intro.Loop, 1), new(theme.ItemId, theme.Loop, 1));
+    }
+
+    private static bool FullSpan(Target target) =>
+        target.Clip is { PlayAtMs: 0, BeginTrimMs: 0, EndTrimMs: 0 } &&
+        target.Segment.Timing is { Markers.Count: 2, EntryCandidateMs: 0 } timing &&
+        timing.ExitCandidateMs == timing.DurationMs &&
+        Math.Abs(target.Route.SourceDurationMs - timing.DurationMs) <= MediaInspector.DurationToleranceMs;
+}

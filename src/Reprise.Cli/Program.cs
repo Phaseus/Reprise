@@ -1,32 +1,56 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Globalization;
 using Reprise.Core;
 
 const string usage = """
     Usage: Reprise.Cli inspect <bank-or-directory> [--music] [--media] [--media-root <directory>] [--json]
            Reprise.Cli wem <file-or-directory> [--json]
+           Reprise.Cli audio <file-or-directory> [--json]
+           Reprise.Cli simulate <bank-or-directory> <source-id> <audio-file-or-directory>
+                               [--intro <source-id>] [--media-root <directory>] [--json]
     """;
 if (args is ["--help"] or ["-h"])
 {
     Console.WriteLine(usage);
     return 0;
 }
-if (args is not ["inspect" or "wem", _, ..] || !IsPath(args[1]))
+uint sourceId = 0;
+if (args is not ["inspect" or "wem" or "audio" or "simulate", _, ..] || !IsPath(args[1]) ||
+    (args[0] == "simulate" && (args.Length < 4 || !IsId(args[2], out sourceId) || !IsPath(args[3]))))
 {
     Console.Error.WriteLine(usage);
     return 2;
 }
 
-bool wem = args[0] == "wem";
+string command = args[0];
+uint? introId = null;
 var flags = new HashSet<string>();
 string? mediaRoot = null;
-for (int i = 2; i < args.Length; i++)
+for (int i = command == "simulate" ? 4 : 2; i < args.Length; i++)
 {
     string flag = args[i];
-    if (!flags.Add(flag) || (flag != "--json" && (wem || flag is not ("--music" or "--media" or "--media-root"))))
+    bool allowed = flag switch
+    {
+        "--json" => true,
+        "--music" or "--media" => command == "inspect",
+        "--media-root" => command is "inspect" or "simulate",
+        "--intro" => command == "simulate",
+        _ => false
+    };
+    if (!flags.Add(flag) || !allowed)
     {
         Console.Error.WriteLine(usage);
         return 2;
+    }
+    if (flag == "--intro")
+    {
+        if (++i >= args.Length || !IsId(args[i], out uint id) || id == sourceId)
+        {
+            Console.Error.WriteLine(usage);
+            return 2;
+        }
+        introId = id;
     }
     if (flag == "--media-root")
     {
@@ -57,7 +81,18 @@ int exitCode = 0;
 try
 {
     output?.WriteStartArray();
-    if (wem)
+    if (command == "audio")
+    {
+        await foreach (var report in ReplacementAudioInspector.InspectAsync(args[1], cancellation.Token))
+            await WriteReport(report, PrintAudio, report.HasErrors);
+    }
+    else if (command == "simulate")
+    {
+        await foreach (var report in ReplacementSimulator.SimulateAsync(args[1], sourceId, args[3],
+            introId, mediaRoot, cancellation.Token))
+            await WriteReport(report, PrintSimulation, report.HasErrors);
+    }
+    else if (command == "wem")
     {
         await foreach (var report in WemInspector.InspectAsync(args[1], cancellation.Token))
             await WriteReport(report, PrintWem, report.HasErrors);
@@ -88,6 +123,57 @@ finally
 return exitCode;
 
 static bool IsPath(string path) => !string.IsNullOrWhiteSpace(path) && !path.StartsWith("--", StringComparison.Ordinal);
+static bool IsId(string value, out uint id) =>
+    uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id != 0;
+
+static void PrintAudio(ReplacementReport report)
+{
+    Console.WriteLine(report.Path);
+    if (report.Metadata is { } audio)
+        Console.WriteLine($"  {audio.Codec}  {audio.Channels} ch  {audio.SampleRateHz} Hz  {audio.SampleCount} frames  " +
+            $"{audio.DurationMs:0.######} ms  {audio.TimingBasis}");
+    if (report.Diagnostic is { } issue)
+        PrintDiagnostic(issue);
+}
+
+static void PrintSimulation(SimulationReport report)
+{
+    Console.WriteLine($"Read-only simulation for source {report.SourceId} in {report.BankPath}");
+    if (report.Replacement is { } input)
+        PrintAudio(input);
+    if (report.Error != null)
+    {
+        if (report.Replacement?.Diagnostic == null)
+            Console.WriteLine($"  Error: {report.Error}");
+        return;
+    }
+    if (report.Intro != null)
+        PrintPart("Intro", report.Intro);
+    PrintPart(report.Intro == null ? "Clip" : "Theme", report.Main!);
+    if (report.Sequence is { } sequence)
+    {
+        Console.WriteLine($"  Playlist {sequence.PlaylistId}  split at frame {sequence.SplitSample} ({sequence.SplitMs:0.######} ms)");
+        Console.WriteLine("  Stored order    Intro -> Theme -> Theme ...");
+        Console.WriteLine("  Proposed order  Intro -> Theme -> Intro -> Theme ...");
+        Console.WriteLine("  Repeat the sequence, playing each item once per pass.");
+    }
+    foreach (var warning in report.Warnings)
+        Console.WriteLine($"  Note: {warning}");
+}
+
+static void PrintPart(string label, PartPreview part)
+{
+    Console.WriteLine($"  {label} {part.SourceId}  original WEM {part.OriginalMediaStatus}  " +
+        $"replacement frames [{part.StartSample}, {part.EndSampleExclusive})");
+    Console.WriteLine($"    Source {part.SourceDurationMs:0.######} -> {part.ReplacementDurationMs:0.######} ms  " +
+        $"potential cutoff {part.PotentialCutoffMs:0.######} ms  potential silence {part.PotentialSilenceMs:0.######} ms");
+    if (part.Proposed is { } timing)
+        Console.WriteLine($"    Preview (ms)  clip end {part.ClipEndMs:0.######} -> {timing.ClipEndMs:0.######}  " +
+            $"segment {part.SegmentDurationMs:0.######} -> {timing.SegmentDurationMs:0.######}  " +
+            $"entry {timing.EntryMs:0.######}  exit {part.ExitMs:0.######} -> {timing.ExitMs:0.######}");
+    else
+        Console.WriteLine($"    Preview withheld. {part.ProposalBlocked}");
+}
 
 async Task WriteReport<T>(T report, Action<T> print, bool hasErrors)
 {
