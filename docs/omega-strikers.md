@@ -1,4 +1,4 @@
-# Omega Strikers — Phase 1 evidence
+# Omega Strikers — SoundBank evidence
 
 **Static inspection only.** The extracted music bank stores clip lengths, segment lengths and markers separately. These values can differ for the same piece of music. The cause of the reported cutoffs and silence remains unverified. No game, audio playback or modification test ran.
 
@@ -43,8 +43,31 @@ Across all 45 segments, 18 segment durations differ from the corresponding clip 
 The Phase 1 CLI independently reports the bank IDs, sizes and HIRC counts
 above. It reads 45 track sources and 45 clips. Its clip for track 395982098
 starts at byte 1992 and agrees with all four clip times in the example.
-The event chain, segment timing, markers and transitions above come from
-the separate reference inspection.
+The separate reference inspection supplied the original event chain, segment
+timing, markers and transitions. Phase 2 now reads these from the bank.
+
+### Phase 2 cross-check
+
+On the same extraction, `inspect --music --json` resolves 45 Play routes to
+45 distinct source IDs. It reports 81 music nodes, 45 tracks, 90 markers,
+79 playlist records, 37 switch choices and 41 transition rules. The unlisted
+switch target **616159328** is flagged at byte 20314 and excluded from routes.
+The path for source **477004663** includes playlist item **393278731**.
+The calculated clip window runs from approximately 0 to 106938.311718 ms.
+The span between the candidate cues is 100172.447281 ms.
+
+An independent comparison with the saved wwiser dump matched 781 numeric
+fields by byte offset and field name. These include 81 node IDs, 45 segment
+durations, 180 marker IDs and positions, 237 playlist fields, 74 switch fields
+and 164 transition fields. The comparison used an absolute tolerance of
+0.00000001 for numeric differences. Both file hashes remained unchanged.
+
+The calculated clip end differs from the segment end by at most 0.010372 ms
+across all 45 paths, despite 18 source durations differing from their segment
+durations by more than 0.001 ms. One calculated clip start, source **828749025**,
+is approximately 794.70 ms after segment zero. The other 44 start within
+0.001 ms of zero. This supports the signed clip window calculation on this
+sample. Which portion plays in game remains an open question.
 
 The [community WEM ID guide, Music tab](https://docs.google.com/spreadsheets/d/1j8Oh-3xbl9yhFDyw2dRM01wlNAyMZsMWFUWjQUThu4s/edit#gid=44209485)
 identifies its reference version as Omega Strikers 4.3. Comparing both numeric
@@ -65,4 +88,4 @@ third-party catalogs. Phase 1 has no database, importer or network dependency.
 
 The first and last markers are plausible entry and exit cues. [Audiokinetic's description of pre-entry and post-exit regions](https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf#page=157) explains why transition settings matter. The bytes alone cannot establish which regions play. Additional variables include the event's relative seek value of approximately 0.95 at 20649 and a playback-speed curve on the switch driven by real-time parameter **238447171**. The actual switch key, parameter values, transition choices and game-issued commands during playback are unknown.
 
-Next, reproduce the reference chain in a version-specific read-only parser with synthetic fixtures. Compare it against the example above. For a later controlled playback study, establish an unmodified baseline for one known switch selection, recording start, seek, loop and transition times across repeat runs. Compare the observed boundaries with the source end, segment end and marker positions. Only in a separately authorized modification phase, vary source length alone in isolated copies and repeat with the same game state. Preserve all original files.
+For a controlled playback study, establish an unmodified baseline for one known switch selection, recording start, seek, loop and transition times across repeat runs. Compare the observed boundaries with the clip end, segment end and marker positions. Only in a separately authorized modification phase, vary source length alone in isolated copies and repeat with the same game state. Preserve all original files.

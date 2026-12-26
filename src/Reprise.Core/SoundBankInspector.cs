@@ -7,12 +7,12 @@ public static class SoundBankInspector
     /// <summary>Inspect one file of any extension or recursively discover .bnk files.
     /// Reports are yielded one at a time, including failed files.</summary>
     public static async IAsyncEnumerable<BankReport> InspectAsync(string path,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default, bool includeMusic = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!Directory.Exists(path))
         {
-            yield return await Task.Run(() => InspectFile(path, cancellationToken), cancellationToken);
+            yield return await Task.Run(() => InspectFile(path, cancellationToken, includeMusic), cancellationToken);
             yield break;
         }
 
@@ -28,7 +28,7 @@ public static class SoundBankInspector
         {
             cancellationToken.ThrowIfCancellationRequested();
             found = true;
-            yield return await Task.Run(() => InspectFile(file, cancellationToken), cancellationToken);
+            yield return await Task.Run(() => InspectFile(file, cancellationToken, includeMusic), cancellationToken);
         }
 
         if (!found)
@@ -39,7 +39,8 @@ public static class SoundBankInspector
         }
     }
 
-    public static BankReport InspectFile(string path, CancellationToken cancellationToken = default)
+    public static BankReport InspectFile(string path, CancellationToken cancellationToken = default,
+        bool includeMusic = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var report = new BankReport(path);
@@ -48,7 +49,7 @@ public static class SoundBankInspector
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             report.FileSize = stream.Length;
             using var reader = new BinaryReader(stream);
-            new BankParser(reader, report, cancellationToken).Parse();
+            new BankParser(reader, report, cancellationToken).Parse(includeMusic);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
             or NotSupportedException)

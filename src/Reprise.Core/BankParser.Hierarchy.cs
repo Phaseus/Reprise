@@ -24,16 +24,20 @@ internal sealed partial class BankParser
             report.Objects.Add(new(type, name, id, offset, size));
             if (name == null)
                 Warn($"Unknown HIRC type {type} for object {id}.", "HIRC", offset);
-            if (type == MusicTrackType)
+            try
             {
-                try
-                {
+                if (type == MusicTrackType)
                     ReadTrack(body, id);
-                }
-                catch (InvalidDataException ex)
-                {
-                    Error($"Track {id} at {offset}: {ex.Message}", "HIRC", Position);
-                }
+                else if (report.Music is { } music)
+                    ReadMusicObject(body, music, type, id, offset);
+            }
+            catch (UnsupportedMusicLayout ex)
+            {
+                Warn($"{name} {id}: {ex.Message} Skipping remaining data.", "HIRC", Position);
+            }
+            catch (InvalidDataException ex)
+            {
+                Error($"{name} {id} at {offset}: {ex.Message}", "HIRC", Position);
             }
             body.SkipRest();
         }
@@ -89,6 +93,8 @@ internal sealed partial class BankParser
         }
         if (clips > 0)
             body.UInt32(); // number of sub-tracks
+        if (report.Music is { } music)
+            ReadTrackSettings(body, music, trackId, clips);
     }
 
     private static string? TypeName(byte type) => type switch

@@ -13,7 +13,7 @@ internal sealed partial class BankParser(BinaryReader reader, BankReport report,
     private int remainingRecords = MaxRecords;
     private long Position => reader.BaseStream.Position;
 
-    public void Parse()
+    public void Parse(bool includeMusic)
     {
         ScanChunks();
         if (report.Chunks.Count == 0 && report.HasErrors)
@@ -48,8 +48,12 @@ internal sealed partial class BankParser(BinaryReader reader, BankReport report,
         else if (data != null)
             Warn("Cannot locate individual media without a unique DIDX.", data.Tag, data.Offset);
 
+        if (includeMusic)
+            report.Music = new MusicHierarchy();
         if (Unique("HIRC") is { } hierarchy)
             ReadChunk(hierarchy, ReadHierarchy);
+        if (report.Music is { } music)
+            new MusicResolver(report, music, AddDiagnostic, token).Resolve();
         if (Unique("STID") is { } names)
             ReadChunk(names, ReadNames);
     }
@@ -248,12 +252,53 @@ internal sealed partial class BankParser(BinaryReader reader, BankReport report,
             return reader.ReadUInt32();
         }
 
+        public ushort UInt16()
+        {
+            Require(2);
+            return reader.ReadUInt16();
+        }
+
+        public short Int16() => unchecked((short)UInt16());
+        public int Int32() => unchecked((int)UInt32());
+
+        public bool Flag() => Byte() switch
+        {
+            0 => false,
+            1 => true,
+            _ => throw new InvalidDataException("Expected a boolean flag.")
+        };
+
+        // Wwise writes high-order 7-bit groups first, unlike BinaryReader.Read7BitEncodedInt.
+        public uint VariableUInt()
+        {
+            uint result = 0;
+            for (int i = 0; i < 5; i++)
+            {
+                byte part = Byte();
+                if (result > uint.MaxValue >> 7)
+                    break;
+                result = (result << 7) | (uint)(part & 0x7F);
+                if ((part & 0x80) == 0)
+                    return result;
+            }
+            throw new InvalidDataException("Invalid variable-length unsigned integer.");
+        }
+
+        public float Single()
+        {
+            Require(4);
+            float value = reader.ReadSingle();
+            if (!float.IsFinite(value))
+                throw new InvalidDataException("Non-finite floating-point value.");
+            return value;
+        }
+
         public double Milliseconds()
         {
             Require(8);
             double value = reader.ReadDouble();
             if (!double.IsFinite(value))
-                throw new InvalidDataException("Non-finite clip time.");
+                throw new InvalidDataException("Non-finite time.");
             return value;
         }
     }

@@ -2,9 +2,10 @@
 A Wwise audio bank manager for video game modding.
 
 Reprise is an independent, open-source project aimed at making music replacement
-accessible while preserving looping and interactive playback. Phase 1 provides a
-**read-only SoundBank inspector** for developers. It does not play, convert,
-modify or export audio. The Avalonia desktop interface is planned.
+accessible while preserving looping and interactive playback. Phase 2 adds
+music hierarchy and timing analysis to the **read-only SoundBank inspector**.
+It does not play, convert, modify or export audio. The Avalonia desktop
+interface is planned.
 
 ## Build and test
 
@@ -37,6 +38,8 @@ Replace the quoted paths with your own. No game installation is required.
 
 ```powershell
 dotnet run --project src/Reprise.Cli -- inspect "path/to/mus.bnk"
+dotnet run --project src/Reprise.Cli -- inspect "path/to/mus.bnk" --music
+dotnet run --project src/Reprise.Cli -- inspect "path/to/extracted" --music --json
 dotnet run --project src/Reprise.Cli -- inspect "path/to/extracted" --json
 ```
 
@@ -51,6 +54,27 @@ clips, bank names, diagnostics and `hasErrors`. Unavailable IDs and unresolved
 absolute ranges are null. A failed file can have partial results. File errors
 do not stop inspection of other banks. Directory traversal errors go to stderr
 and can stop discovery.
+
+## Trace music and compare timing
+
+Use `--music` for a focused text view of event actions, possible Play routes,
+segment markers, playlists and transitions. Add `--json` to retain the full
+inventory and include `events`, `actions`, `nodes`, `tracks` and `routes`
+under the report's `music` property. For example, in PowerShell after building,
+filter by a source ID to see its segment and timing in milliseconds.
+
+```powershell
+$json = dotnet run --no-build --project src/Reprise.Cli -- inspect "path/to/mus.bnk" --music --json
+$banks = ($json -join "`n") | ConvertFrom-Json
+$banks.music.routes | Where-Object SourceId -EQ 477004663 | Format-List
+```
+
+Each route is one possible path from an event through a Play action to a
+declared clip source. Reprise lists Seek separately. It resolves references
+inside each bank and does not search for external audio or predict the game's
+selection. Compare the source length, calculated clip window, stored segment
+duration and candidate cue span independently. See the
+[v145 hierarchy and timing notes](docs/soundbank-inspection.md#music-hierarchy-and-timing).
 
 | Exit code | Meaning |
 | --- | --- |
