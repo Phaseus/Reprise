@@ -268,6 +268,53 @@ effect of each individual bank edit. The next comparison is the theme-only
 package in the same practice setup. Its first repeat should skip the intro
 while keeping both encoded WEMs identical.
 
+## Single-file intro experiment
+
+The supported bank has 26 one-child playlists with a single repeating
+leaf. All 26 pass the experimental desktop eligibility check, including
+the 14 with supported clip automation. The outer switch and inner playlist rules both enable
+pre-entry. The playlist has a wildcard exit-marker rule with no fades.
+The game also has one direct segment outside these playlists.
+
+The experimental export cuts the replacement at B, clears original clip
+placement and trims, and sets segment duration and exit to the encoded
+duration. For an opening that plays once, it sets the entry marker to A
+in milliseconds and disables the playlist's PlayPreEntry flag. The parser
+records that byte immediately before MatchCueName and the transition
+segment flag. The enclosing switch stays unchanged. Repeating the full
+song uses a zero entry marker and keeps pre-entry enabled.
+
+Offline verification on Asher (892944663) used a synthetic signal at
+48 kHz, A at 1 second and B at 3 seconds. Both packages contained the
+same WEM bytes and a 20,681-byte bank. Reconciliation recovered return
+frames 48,000 and 0 respectively. This establishes the encoded timing,
+not game playback. The hypothesis is that the incoming switch permits
+the opening and subsequent playlist transitions skip it. Test for a
+missing first second, an overlapping opening and an incorrect return.
+
+## Clip automation in the 14 additional single-song playlists
+
+All curves target clip index zero. Ten tracks have one two-point type 3
+fade-in. X, Era and Luna add a three-point type 4 fade-out. Virtual
+Victory uses a four-point type 0 volume envelope. Era's final type 4
+point at approximately 109.2414 seconds matches its trimmed clip length,
+not the source duration of 127.3707 seconds. The observed points and
+[wwiser's envelope interpretation](https://github.com/bnnm/wwiser/blob/master/wwiser/generator/txtp/hnode_envelope.py)
+support seconds on the time axis and unity at 1 for fades or 0 for volume.
+
+For these shapes Reprise preserves the record count and interpolation
+codes, distributes points evenly across the replacement duration, and
+sets every value to unity. User fades are applied separately in PCM.
+Other shapes remain unsupported for export.
+
+Offline tests used one three-second replacement with a 1-second entry,
+200 ms fade-in and 300 ms fade-out. All 14 conversions passed bank and
+Pak verification. Reconciliation produced one bank and 14 WEMs. The
+original bank hash stayed unchanged. For Virtual Victory (828749025),
+the extracted WEM was 84 bytes shorter than the bank's size field with
+exactly matching duration and codec. Only the full single-file conversion
+allows this isolated size discrepancy and verifies the new byte count.
+
 ## Interpretation and next test
 
 The first and last markers are plausible entry and exit cues. [Audiokinetic's description of pre-entry and post-exit regions](https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf#page=157) explains why transition settings matter. The bytes alone cannot establish which regions play. Additional variables include the event's relative seek value of approximately 0.95 at 20649 and a playback-speed curve on the switch driven by real-time parameter **238447171**. The actual switch key, parameter values, transition choices and game-issued commands during playback are unknown.

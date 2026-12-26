@@ -63,11 +63,14 @@
             </DataTemplate></ListBox.ItemTemplate>
           </ListBox>
           <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="12,10">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid RowDefinitions="Auto,Auto" RowSpacing="6">
+              <Button Classes="active" Click="Reconcile" Content="Music Reconciler" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
               <Button Classes="flat" Click="AddGame" IsEnabled="{Binding !Exporting}"><StackPanel Orientation="Horizontal" Spacing="11"><PathIcon Data="{StaticResource Folder}"/><TextBlock Text="Add game"/></StackPanel></Button>
               <Button Grid.Column="1" Click="Refresh" Classes="flat" ToolTip.Tip="Rescan game audio" AutomationProperties.Name="Rescan game audio" IsEnabled="{Binding !IsWorking}">
                 <PathIcon Data="M21 3V10H14L17 7A7 7 0 1 0 19 14H21A9 9 0 1 1 18.5 5.5Z"/>
               </Button>
+            </Grid>
             </Grid>
           </Border>
         </Grid>
@@ -105,7 +108,7 @@
               </Grid>
               <Grid Grid.Row="1" Margin="0,0,0,12">
               <d:Waveform x:Name="Timeline" MinHeight="100" Focusable="True" AutomationProperties.Name="Waveform. Left and right arrows seek."/>
-              <TextBlock IsVisible="{Binding !HasAudio}" Text="Drop a replacement file here" HorizontalAlignment="Center" Foreground="{StaticResource Subtle}"/>
+              <TextBlock IsVisible="{Binding !HasAudio}" Text="{Binding AudioMessage}" TextWrapping="Wrap" TextAlignment="Center" Margin="18,8" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource Subtle}"/>
               </Grid>
               <Grid Grid.Row="2" ColumnDefinitions="*,Auto,*" IsEnabled="{Binding HasAudio}" Margin="6,0">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -130,14 +133,15 @@
               <Grid ColumnDefinitions="Auto,*,Auto,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="10"><PathIcon Data="{StaticResource Loop}" Foreground="{StaticResource Accent}" Width="19" Height="19"/>
                   <TextBlock FontSize="17" FontWeight="SemiBold" Text="Loop editor"/></StackPanel>
+                <Button Grid.Column="1" IsVisible="{Binding CanCreateIntro}" Click="CreateIntro" Classes="flat active" Margin="12,0" Content="Create intro" ToolTip.Tip="Start a new loop at the paused playhead"/>
                 <Button Grid.Column="1" IsVisible="{Binding CanOpenSet}" Click="OpenSet" Classes="flat active" Margin="14,0" Content="Set editor"/>
                 <Button Grid.Column="1" IsVisible="{Binding InSet}" Click="CloseSet" Classes="flat" Margin="14,0" Content="Exit set"/>
                 <ComboBox Grid.Column="2" x:Name="Regions" Width="137" ToolTip.Tip="Select a region to preview" IsEnabled="{Binding HasAudio}"/>
                 <Button Grid.Column="3" Classes="flat" Click="NewRegion" Margin="9,0,0,0" Foreground="{StaticResource Accent}" Content="+  Add loop" IsEnabled="{Binding HasAudio}"/>
               </Grid>
-              <Grid IsVisible="{Binding ShowPair}" ColumnDefinitions="*,Auto" IsEnabled="{Binding !IsCustom}" ToolTip.Tip="Select Game loop to change the preset">
-                <TextBlock Text="{Binding Title, StringFormat='After the {0}'}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" Margin="0,0,12,0" FontSize="13" Foreground="#C5C6D7"/>
-                <ComboBox Grid.Column="1" x:Name="PairChoice" Width="218"><ComboBoxItem>Repeat theme only</ComboBoxItem><ComboBoxItem>Repeat full song</ComboBoxItem></ComboBox>
+              <Grid IsVisible="{Binding ShowRepeatChoice}" ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding RepeatCaption}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" Margin="0,0,12,0" FontSize="13" Foreground="#C5C6D7"/>
+                <ComboBox Grid.Column="1" x:Name="PairChoice" Width="240"><ComboBoxItem>Intro → Loop → Loop</ComboBoxItem><ComboBoxItem>Intro → Loop → Intro</ComboBoxItem></ComboBox>
               </Grid>
               <Grid ColumnDefinitions="*,*,1.1*,Auto,Auto" ColumnSpacing="12" IsEnabled="{Binding HasAudio}">
                 <StackPanel Spacing="7"><TextBlock Classes="label" Text="A   START" Foreground="#B9A1FF"/><TextBox x:Name="Start" KeyDown="TimeKey" LostFocus="CommitTime" AutomationProperties.Name="Start time"/></StackPanel>
@@ -157,6 +161,19 @@
                                Value="{Binding WheelStep, Mode=TwoWay}" AutomationProperties.Name="Wheel step in milliseconds"
                                ToolTip.Tip="Scroll over A or B. Up moves later, down moves earlier."/>
               </Grid>
+              <StackPanel Spacing="5" IsEnabled="{Binding HasAudio}">
+                <Grid ColumnDefinitions="Auto,*,Auto,*" ColumnSpacing="10">
+                  <TextBlock Text="Fade in (ms)" Classes="hint" VerticalAlignment="Center"/>
+                  <NumericUpDown Grid.Column="1" Minimum="0" Maximum="60000" Increment="100" FormatString="0.###"
+                                 Value="{Binding FadeInMs, Mode=TwoWay}" AutomationProperties.Name="Fade in milliseconds"/>
+                  <TextBlock Grid.Column="2" Text="Fade out (ms)" Classes="hint" VerticalAlignment="Center"/>
+                  <NumericUpDown Grid.Column="3" Minimum="0" Maximum="60000" Increment="100" FormatString="0.###"
+                                 Value="{Binding FadeOutMs, Mode=TwoWay}" AutomationProperties.Name="Fade out milliseconds"/>
+                </Grid>
+                <TextBlock Classes="hint" TextWrapping="Wrap" Text="0 disables a fade. With continuous repeat, fade-out plays at B on every pass."/>
+                <TextBlock Classes="hint" IsVisible="{Binding ReplacesAutomation}" TextWrapping="Wrap" Foreground="#FFD399"
+                           Text="Export replaces the original clip’s fades and gain curve with these settings."/>
+              </StackPanel>
               <TextBlock Text="{Binding RegionInfo}" Classes="hint" TextWrapping="Wrap" Foreground="{StaticResource Subtle}"/>
             </StackPanel>
           </Border>

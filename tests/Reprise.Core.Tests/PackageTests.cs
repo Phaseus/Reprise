@@ -51,6 +51,165 @@ public sealed class PackageTests : IDisposable
         Assert.True(Directory.Exists(first.Folder));
     }
 
+    private async Task<string> SingleMod(uint id, int frames)
+    {
+        var folder = root.CreateSubdirectory($"{id}-{frames}").FullName;
+        string wave = Path.Combine(root.FullName, $"{id}-{frames}.wav");
+        File.WriteAllBytes(wave, Pcm(length: frames * 4));
+        await SoundBankWriter.PatchAsync(new(Original, id, wave, Path.Combine(folder, "mus.bnk"), MediaRoot: folder));
+        File.WriteAllBytes(Path.Combine(folder, $"{id}.wem"), Riff(Format(frames, 48000), Data()));
+        string package = folder + ".pak";
+        await OmegaStrikersPackage.CreateAsync(folder, Original, package, referenceHash, default);
+        return package;
+    }
+
+    private Task<MusicReconciler> Open(params string[] paths) =>
+        MusicReconciler.OpenAsync(Original, paths, referenceHash, default);
+
+    [Fact]
+    public async Task ReconcileSelectsConflictingTrackAndPreservesUnrelatedMediaAndInputs()
+    {
+        string intro = await SingleMod(57, 12000);
+        string theme = await SingleMod(58, 36000);
+        string alternative = await SingleMod(58, 24000);
+        var before = new[] { intro, theme, alternative, Original }.ToDictionary(p => p, File.ReadAllBytes);
+        using var merge = await Open(intro, theme, alternative);
+        Assert.Equal(3, merge.Options.Count());
+        await Assert.ThrowsAsync<InvalidDataException>(() => merge.WriteAsync(Output, new Dictionary<uint, string>()));
+        Assert.False(File.Exists(Output));
+        var choices = new Dictionary<uint, string> { [58] = alternative };
+        var files = await merge.WriteAsync(Output, choices);
+        Assert.Equal(3, files.Length);
+        Assert.Equal(merge.Options.Single(o => o.Package == alternative).Sha256, files[2].Sha256);
+        using var reopened = await Open(Output, intro);
+        Assert.Contains(reopened.Options, o => o.Id == 58 && o.DurationMs == 500);
+        Assert.Contains(reopened.Options, o => o.Package == Output && o.Id == 57 && o.DurationMs == 250);
+        await Assert.ThrowsAsync<IOException>(() => merge.WriteAsync(Output, choices));
+        foreach (var pair in before) Assert.Equal(pair.Value, File.ReadAllBytes(pair.Key));
+    }
+
+    [Fact]
+    public async Task FullRepeatRequiresLinkedSelectionAndPreservesPlaylist()
+    {
+        await PrepareAsync(true, true);
+        await Create();
+        string other = await SingleMod(58, 24000);
+        using var merge = await Open(Output, other);
+        string result = Path.Combine(root.FullName, "result.pak");
+        var choices = new Dictionary<uint, string> { [57] = Output, [58] = other };
+        await Assert.ThrowsAsync<InvalidDataException>(() => merge.WriteAsync(result, choices));
+        choices[58] = Output;
+        await merge.WriteAsync(result, choices);
+        Assert.Equal(File.ReadAllBytes(Output), File.ReadAllBytes(result));
+    }
+
+    [Fact]
+    public async Task RejectsUntrustedArchiveAndIncompleteSelection()
+    {
+        await PrepareAsync();
+        await Create();
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open(Output, Output));
+        string bad = Path.Combine(root.FullName, "bad.pak");
+        byte[] bytes = File.ReadAllBytes(Output);
+        foreach (int index in new[] { 0, 53, bytes.Length - 44, bytes.Length - 1 })
+        {
+            byte[] corrupt = (byte[])bytes.Clone();
+            corrupt[index] ^= 1;
+            File.WriteAllBytes(bad, corrupt);
+            await Assert.ThrowsAsync<InvalidDataException>(() => Open(Output, bad));
+        }
+        File.WriteAllBytes(bad, bytes[..12]);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open(Output, bad));
+    }
+
+    [Fact]
+    public async Task MusicReaderSupportsMoreThanTwoMediaAndRejectsUnexpectedEntries()
+    {
+        foreach (bool valid in new[] { true, false })
+        {
+            string path = Path.Combine(root.FullName, $"{valid}.pak");
+            using var sample = new MemoryStream(new byte[64]);
+            await using (var pak = File.Create(path))
+                await PakV3.WriteAsync(pak, Mount, [new("Event/mus.bnk", sample),
+                    new("Media/1.wem", sample), new("Media/2.wem", sample),
+                    new(valid ? "Media/3.wem" : "Other/file.txt", sample)], default);
+            var dir = root.CreateSubdirectory(valid.ToString());
+            Task<uint[]> Load() => PakV3.ReadMusicAsync(path, dir.FullName, 64, default);
+            if (valid) Assert.Equal(new uint[] { 1, 2, 3 }, (await Load()).Order());
+            else
+            {
+                await Assert.ThrowsAsync<InvalidDataException>(Load);
+                Assert.Empty(dir.GetFiles());
+            }
+        }
+    }
+
+    private async Task<string> MediaOnly(string name, uint id, int frames, bool direct)
+    {
+        string path = Path.Combine(root.FullName, name + ".pak");
+        using var wem = new MemoryStream(Riff(Format(frames, 48000), Data()));
+        await using var pak = File.Create(path);
+        await PakV3.WriteAsync(pak, direct ? Mount + "Media/" : Mount,
+            [new(direct ? $"{id}.wem" : $"Media/{id}.wem", wem)], default);
+        return path;
+    }
+
+    [Fact]
+    public async Task MediaOnlyConflictsAllowEitherVersionWithoutAddingABank()
+    {
+        string first = await MediaOnly("first", 58, 12000, true);
+        string second = await MediaOnly("second", 58, 24000, false);
+        string other = await MediaOnly("other", 57, 4800, true);
+        using var merge = await Open(first, second, other);
+        Assert.Equal([first, second, other], merge.PackagesWithoutBank);
+        Assert.All(merge.Options, o => Assert.False(o.UsesBankEdits));
+        await Assert.ThrowsAsync<InvalidDataException>(() => merge.WriteAsync(Output, new Dictionary<uint, string>()));
+        foreach (string choice in new[] { first, second })
+        {
+            string output = choice + ".merged.pak";
+            var files = await merge.WriteAsync(output, new Dictionary<uint, string> { [58] = choice });
+            Assert.Equal(2, files.Length);
+            Assert.All(files, f => Assert.EndsWith(".wem", f.Path));
+            Assert.Equal(merge.Options.Single(o => o.Package == choice).Sha256, files[1].Sha256);
+            using var check = await Open(output, other);
+            Assert.Contains(output, check.PackagesWithoutBank);
+        }
+    }
+
+    [Fact]
+    public async Task IdenticalMediaWithDifferentTimingRequiresAChoiceAndMixedPakReopens()
+    {
+        // The original fixture is 500 ms. Use the same 750 ms WEM with and without retiming.
+        string game = await MediaOnly("default", 58, 36000, true);
+        string custom = await SingleMod(58, 36000);
+        string intro = await MediaOnly("intro", 57, 12000, true);
+        using var merge = await Open(game, custom, intro);
+        Assert.Equal(2, merge.PackagesWithoutBank.Count);
+        Assert.Single(merge.Options.Where(o => o.Id == 58).Select(o => o.Sha256).Distinct());
+        await Assert.ThrowsAsync<InvalidDataException>(() => merge.WriteAsync(Output, new Dictionary<uint, string>()));
+        var files = await merge.WriteAsync(Output, new Dictionary<uint, string> { [58] = custom });
+        Assert.Equal(3, files.Length);
+        using var reopened = await Open(Output, intro);
+        Assert.True(reopened.Options.Single(o => o.Id == 58).UsesBankEdits);
+        Assert.All(reopened.Options.Where(o => o.Id == 57), o => Assert.False(o.UsesBankEdits));
+        var plain = await merge.WriteAsync(Path.Combine(root.FullName, "plain.pak"),
+            new Dictionary<uint, string> { [58] = game });
+        Assert.All(plain, f => Assert.EndsWith(".wem", f.Path));
+    }
+
+    [Fact]
+    public async Task MediaMountRejectsNestedPathsAndUnknownMedia()
+    {
+        string good = await MediaOnly("good", 58, 12000, true);
+        string bad = await MediaOnly("unknown", 8888, 12000, true);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open(good, bad));
+        string nested = Path.Combine(root.FullName, "nested.pak");
+        using var wem = new MemoryStream(Riff(Format(24000, 48000), Data()));
+        await using (var pak = File.Create(nested))
+            await PakV3.WriteAsync(pak, Mount + "Media/", [new("Media/58.wem", wem)], default);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open(good, nested));
+    }
+
     private async Task PrepareAsync(bool pair = true, bool full = false)
     {
         string wave = Path.Combine(root.FullName, "input.wav");

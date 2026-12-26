@@ -22,6 +22,7 @@ public sealed record SimulationReport(string BankPath, uint SourceId, Replacemen
     PartPreview? Main, PartPreview? Intro, SequencePreview? Sequence, IReadOnlyList<string> Warnings,
     string? Error)
 {
+    internal bool SingleFileLoop { get; init; }
     public bool HasErrors => Error != null;
 }
 
@@ -73,7 +74,7 @@ public static class ReplacementSimulator
         new(path, id, audio, null, null, null, [], message);
 
     private sealed record Target(MusicRoute Route, MusicNode Segment, MusicClip Clip,
-        MediaStatus Status, WemMetadata? Original, bool Shared);
+        MediaStatus Status, WemMetadata? Original, bool Shared, bool SizeOnlyMismatch);
 
     private static Target Resolve(BankReport bank, uint source)
     {
@@ -93,7 +94,10 @@ public static class ReplacementSimulator
             bank.Clips.Count(c => c.TrackId == route.TrackId) != 1 ||
             bank.Sources.Count(s => s.SourceId == source) != 1 ||
             music.Nodes.Count(n => n.Timing != null && n.Children.Contains(route.TrackId)) != 1;
-        return new(route, node, clip, match.Status, lookup.Selected?.Metadata, shared);
+        bool sizeOnly = match is { StreamType: 0, Status: MediaStatus.Mismatch, SizeMatches: false,
+            CodecMatches: true, DurationDeltaMs: 0 } && lookup is { Files.Count: 1, EmbeddedOffsets.Count: 0,
+            Selected.Metadata: { FormatTag: 0xFFFF, Loop: null } };
+        return new(route, node, clip, match.Status, lookup.Selected?.Metadata, shared, sizeOnly);
     }
 
     internal static SimulationReport Preview(BankReport bank, uint sourceId, uint? introId, ReplacementReport audio,
@@ -121,7 +125,16 @@ public static class ReplacementSimulator
                 "The split preserves the original intro length to the nearest input frame. Musical alignment and seamless playback are unverified.");
         }
 
-        var theme = Compare(main, metadata, split, metadata.SampleCount, warnings);
+        bool single = introId == null && customSplit.HasValue;
+        if (single && (!IntroPlaylist.Supports(bank, sourceId) || customSplit < 0 || customSplit >= metadata.SampleCount))
+            throw new InvalidDataException("Choose a valid return point on a supported single-song playlist.");
+        if (single)
+        {
+            warnings.Add("Experimental single-file entry cue. First-pass and repeat behavior need in-game testing.");
+            if (bank.Music.Tracks.Single(t => t.Id == main.Route.TrackId).Automations.Count != 0)
+                warnings.Add("Original clip fades and gain automation are set to unity on the replacement.");
+        }
+        var theme = Compare(main, metadata, split, metadata.SampleCount, warnings, single ? customSplit : null);
         if (intro != null && (intro.Proposed == null || theme.Proposed == null))
         {
             sequence = null;
@@ -129,14 +142,14 @@ public static class ReplacementSimulator
             theme = WithholdPair(theme);
             warnings.Add("The paired timing proposal is incomplete. No timing or loop change is proposed.");
         }
-        return new(bank.Path, sourceId, audio, theme, intro, sequence, warnings, null);
+        return new(bank.Path, sourceId, audio, theme, intro, sequence, warnings, null) { SingleFileLoop = single };
     }
 
     private static PartPreview WithholdPair(PartPreview part) =>
         part with { Proposed = null, ProposalBlocked = part.ProposalBlocked ?? "The other part cannot be adjusted." };
 
     private static PartPreview Compare(Target target, ReplacementMetadata audio, long start, long end,
-        List<string> warnings)
+        List<string> warnings, long? returnFrame = null)
     {
         var route = target.Route;
         var timing = target.Segment.Timing!;
@@ -156,8 +169,23 @@ public static class ReplacementSimulator
         double newEnd = clipEnd + delta;
         double newSegment = timing.DurationMs + delta;
         double? newExit = timing.ExitCandidateMs + delta;
+        // The replacement has already been cut at B. Original trims and cue margins
+        // describe the old recording and do not apply to the new full-span clip.
+        double entry = timing.EntryCandidateMs ?? 0;
+        if (returnFrame is long frame)
+        {
+            entry = frame * 1000d / audio.SampleRateHz;
+            newEnd = newSegment = replacement;
+            newExit = replacement;
+            clipStart = 0;
+        }
         string? blocked = null;
-        if (target.Status is not (MediaStatus.Matched or MediaStatus.Missing))
+        // A full single-WEM conversion replaces the size field from the verified encoder output.
+        // Bank-only edits and ordinary simulation must still refuse a mismatching source.
+        if (returnFrame.HasValue && target.SizeOnlyMismatch)
+            warnings.Add($"Source {route.SourceId} original byte count differs. Conversion verifies and replaces the full media size.");
+        if (target.Status is not (MediaStatus.Matched or MediaStatus.Missing) &&
+            !(returnFrame.HasValue && target.SizeOnlyMismatch))
             blocked = "Original media is ambiguous, unsupported or inconsistent.";
         else if (target.Shared)
             blocked = "Shared media, parent conflict or multiple tracks/clips need manual review.";
@@ -166,11 +194,11 @@ public static class ReplacementSimulator
         else if (clip.BeginTrimMs < 0 || clip.EndTrimMs > 0 || clip.EventId != 0)
             blocked = "Repeat trims or event clips are outside this timing model.";
         else if (!double.IsFinite(newEnd) || !double.IsFinite(newSegment) || !double.IsFinite(newExit!.Value) ||
-            newEnd <= clipStart || newSegment <= 0 || newExit <= timing.EntryCandidateMs || newExit > newSegment)
+            newEnd <= clipStart || newSegment <= 0 || newExit <= entry || newExit > newSegment)
             blocked = "The replacement cannot accommodate the original trims or cue boundaries.";
 
         var proposal = blocked == null ? new TimingProposal(replacement, newEnd, newSegment,
-            timing.EntryCandidateMs!.Value, newExit!.Value) : null;
+            entry, newExit!.Value) : null;
         return new(route.SourceId, route.SegmentId, route.TrackId, target.Status, target.Original,
             start, end, replacement, route.SourceDurationMs, delta, clipStart, clipEnd, timing.DurationMs,
             timing.EntryCandidateMs, timing.ExitCandidateMs, Math.Max(0, delta),

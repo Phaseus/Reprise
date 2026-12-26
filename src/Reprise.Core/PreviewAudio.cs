@@ -5,6 +5,9 @@ public enum RepeatMode { Off, Continuous, RepeatOnce }
 /// <summary>Half-open interval in PCM frames per channel.</summary>
 public sealed record LoopRegion(string Name, int Start, int End, RepeatMode Mode)
 {
+    public bool RepeatFromStart { get; init; }
+    public int ReturnFrame => RepeatFromStart ? 0 : Start;
+
     public LoopRegion MovePoint(bool start, int frame, int frames)
     {
         Validate(frames);
@@ -137,6 +140,13 @@ public sealed class PreviewCursor(PreviewAudio audio)
     private int position;
     private LoopRegion? region;
     private bool repeated;
+    private AudioFades fades;
+
+    public void SetFades(AudioFades value)
+    {
+        value.Validate();
+        lock (gate) fades = value;
+    }
 
     public int Position { get { lock (gate) return position; } }
 
@@ -170,7 +180,7 @@ public sealed class PreviewCursor(PreviewAudio audio)
                     (region.Mode == RepeatMode.Continuous || region.Mode == RepeatMode.RepeatOnce && !repeated);
                 if (repeat && position == region!.End)
                 {
-                    position = region.Start;
+                    position = region.ReturnFrame;
                     repeated = true;
                 }
                 int stop = repeat ? region!.End : audio.Frames;
@@ -178,7 +188,10 @@ public sealed class PreviewCursor(PreviewAudio audio)
                 if (frames <= 0)
                     break;
                 int bytes = frames * audio.FrameBytes;
-                audio.Pcm.AsSpan(position * audio.FrameBytes, bytes).CopyTo(output[written..]);
+                var block = output.Slice(written, bytes);
+                audio.Pcm.AsSpan(position * audio.FrameBytes, bytes).CopyTo(block);
+                int end = region is { Mode: RepeatMode.Continuous } ? region.End : audio.Frames;
+                fades.Apply(block, position, end, audio.Rate, audio.Channels);
                 written += bytes;
                 position += frames;
             }

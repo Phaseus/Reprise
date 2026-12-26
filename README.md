@@ -44,12 +44,18 @@ both together. Drop one complete MP3, Ogg Vorbis or WAV file to replace
 the pair. Use **Hear transition** and **Hear repeat** to audition boundaries.
 
 Drag **A** and **B**, scroll over a handle, or use **+ Place at playhead**.
-Supported intro/theme pairs can export a continuous custom loop. Reprise
-plays to B and repeats A–B. Choose **Game loop** to restore preset timing.
+For supported single-song replacements, pause at A and select **Create
+intro** to try experimental single-WEM looping. Choose whether to repeat
+A–B or include the opening on each pass. Existing pairs also support
+both choices. Choose **Game loop** to restore paired preset timing.
 Reprise scans `Config` and its game subfolders for presets. Name each mod
 when exporting to `Output/<game>`. These folders live in the solution root
 during development and beside the executable in standalone copies. See the
 [desktop guide](docs/desktop.md) for tool paths, output and limitations.
+
+Use **Music Reconciler** in the library to combine compatible Omega
+Strikers Pak v3 music mods and choose which replacement to keep for
+each conflicting WEM. See [compatibility and usage](docs/desktop.md#music-reconciler).
 
 For a self-contained Windows build run the following from the repository root.
 

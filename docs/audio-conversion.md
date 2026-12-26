@@ -64,9 +64,15 @@ dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/full-song/mu
    must be nonempty. Single replacements use [0, end).
    For desktop custom loops, scale source frames A and B to the output rate
    with nearest-frame rounding, ties up. B at EOF uses the measured tail.
-   Encode [0, A) and [A, B), omitting the rest. For A = 0, split at half
+   Eligible single-file loops encode [0, B) and set the entry cue to A or zero.
+   Paired sets encode [0, A) and [A, B), omitting the rest. For A = 0, split at half
    the exported frame count rounded down and repeat the whole playlist.
    Both media must still contain at least one frame.
+   Optional linear PCM fades use absolute frame positions across all parts.
+   Milliseconds round to the nearest output frame, ties up. A supported
+   single-file loop can replace an original WEM whose only discrepancy
+   is its stored size when there is one loose Vorbis file with the exact
+   expected duration. Final size and timing checks remain mandatory.
 5. Run WwiseConsole `create-new-project` and `convert-external-source`
    with the Windows platform and **Vorbis Quality High** preset in a
    temporary directory. Require `Windows/<source-id>.wem` for every part.

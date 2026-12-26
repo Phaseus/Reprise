@@ -100,7 +100,9 @@ variants produce warnings. Both stop at the object's declared boundary.
   Seek exception lists are outside this subset.
 - A normal track has clip automation records after its clips. Each automation
   references a clip index and contains a type and a counted array of 12-byte
-  points. Points are skipped within bounds. The reader then obtains the direct
+  points. Each point records its byte offset, finite float32 time in seconds,
+  finite float32 value and uint32 interpolation code. Unknown types remain
+  available for inspection. The reader then obtains the direct
   parent, track type and signed look-ahead. Parameter nodes support empty FX,
   metadata and state lists, simple positioning (0 or 3 followed by 8), zero
   auxiliary flags, ordinary and ranged properties, and counted control curves.

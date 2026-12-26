@@ -114,7 +114,7 @@ internal static class MusicFixture
             w.Write((byte)0);
     }));
 
-    private static void Rules(BinaryWriter w, uint sync, bool transitionObject = false, bool seamless = false)
+    private static void Rules(BinaryWriter w, uint sync, bool transitionObject = false, bool seamless = false, bool playPreEntry = false)
     {
         w.Write(1u);
         w.Write(1u);
@@ -134,9 +134,32 @@ internal static class MusicFixture
         w.Write(0u);
         w.Write((ushort)0);
         w.Write((ushort)0);
-        w.Write(false);
+        w.Write(playPreEntry);
         w.Write(false);
         w.Write(transitionObject);
+    }
+
+    internal static byte[] SinglePlaylist(bool preEntry = true, Action<BinaryWriter>? automation = null, uint memorySize = 0)
+    {
+        var track = Item(11, 123, Bytes(w =>
+        {
+            w.Write(Track(58, 1200.25, sourceId: 58, streamType: memorySize == 0 ? (byte)2 : (byte)0, memorySize: memorySize)[9..]);
+            if (automation == null) w.Write(0u);
+            else automation(w);
+            NodeBase(w, 50);
+            w.Write(new byte[5]);
+        }));
+        var playlist = Item(13, 40, Bytes(w =>
+        {
+            Node(w, 30, 50);
+            Rules(w, 7, seamless: true, playPreEntry: preEntry);
+            w.Write(2u);
+            w.Write(0u); w.Write(400u); w.Write(1u); w.Write(0); w.Write((short)1);
+            w.Write(new byte[12]);
+            w.Write(50u); w.Write(401u); w.Write(0u); w.Write(-1); w.Write((short)0);
+            w.Write(new byte[12]);
+        }));
+        return [.. Header(), .. Objects(Event(20), Action(), Switch(), playlist, Segment(), track)];
     }
 
     internal static byte[] Pair(short themeLoop = 0, bool seamless = true, byte streamType = 2,

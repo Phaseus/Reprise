@@ -213,6 +213,57 @@ public sealed class PreviewTests : IDisposable
         Assert.All(wrong.Tracks, t => Assert.Null(t.IntroId));
     }
 
+    [Theory]
+    [InlineData(false, 2, 3)]
+    [InlineData(true, 0, 1)]
+    public void ContinuousRepeatChoiceKeepsSplitButChangesReturn(bool full, short first, short second)
+    {
+        var cursor = Cursor(RepeatMode.Continuous);
+        var region = new LoopRegion("Intro", 2, 4, RepeatMode.Continuous) { RepeatFromStart = full };
+        cursor.SetRegion(region);
+        Assert.Equal(new short[] { 0, 1, 2, 3, first, second }, Read(cursor, 6));
+        Assert.Equal(2, region.Start);
+    }
+
+    [Fact]
+    public void FadePreviewIsLinearSeekableAndLeavesOriginalSamplesUntouched()
+    {
+        byte[] input = Enumerable.Repeat((short)1200, 8).SelectMany(BitConverter.GetBytes).ToArray();
+        var cursor = new PreviewCursor(new(input, 1000, 1, [], null));
+        cursor.SetFades(new(4, 3));
+        Assert.Equal(new short[] { 0, 400, 800, 1200, 1200, 1200, 600, 0 }, Read(cursor, 8));
+        cursor.Seek(6);
+        Assert.Equal(new short[] { 600, 0 }, Read(cursor, 2));
+        cursor.SetFades(default);
+        cursor.Seek(0);
+        Assert.All(Read(cursor, 8), sample => Assert.Equal(1200, sample));
+        Assert.Throws<ArgumentOutOfRangeException>(() => cursor.SetFades(new(-1, 0)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => cursor.SetFades(new(0, 60001)));
+    }
+
+    [Fact]
+    public void LongFadesClampAndMultiplyWhenTheyOverlap()
+    {
+        byte[] input = Enumerable.Repeat((short)1200, 3).SelectMany(BitConverter.GetBytes).ToArray();
+        var cursor = new PreviewCursor(new(input, 48000, 1, [], null));
+        cursor.SetFades(new(1000, 1000));
+        Assert.Equal(new short[] { 0, 300, 0 }, Read(cursor, 3));
+    }
+
+    [Fact]
+    public async Task MissingOriginalReportsFileAndScanFolderUntilRescanned()
+    {
+        File.WriteAllBytes(Path.Combine(root.FullName, "mus.bnk"), MusicFixture.Pair());
+        var library = await GameLibrary.ScanAsync(root.FullName, null);
+        var missing = library.Tracks.Single(t => t.Id == 58);
+        Assert.Contains("58.wem", missing.Issue);
+        Assert.Contains(root.FullName, missing.Issue);
+        var media = root.CreateSubdirectory("Media");
+        File.WriteAllBytes(Path.Combine(media.FullName, "58.wem"), WemFixture.Pcm());
+        var updated = await GameLibrary.ScanAsync(root.FullName, null);
+        Assert.Null(updated.Tracks.Single(t => t.Id == 58).Issue);
+    }
+
     [Fact]
     public async Task DuplicateLooseMediaAreNotChosenByAccident()
     {

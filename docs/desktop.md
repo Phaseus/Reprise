@@ -57,6 +57,21 @@ The player decodes on demand and computes a short-window RMS envelope.
 Waveform height is scaled for readability. Output volume applies to the
 player only.
 
+## Fades
+
+Set **Fade in (ms)** and **Fade out (ms)** independently from 0 to
+60,000 ms. Zero disables a fade. The settings follow the song during
+the session, including when switching between original and replacement.
+They affect playback and supported replacement exports. The waveform
+continues to show the source signal.
+
+Fade-in starts at the beginning. Fade-out ends at B for continuous
+loops or at the song end otherwise. It plays on every pass through B.
+A return to A skips any fade-in that has already finished by A. For
+a seamless loop, start with fade-out off. Each ramp is capped at the
+available length. Overlapping linear gains multiply. The split between
+intro and theme does not restart the ramps.
+
 ## Preview and edit
 
 Select a track. Click the waveform to seek. Space toggles playback when
@@ -74,7 +89,7 @@ For **Game loop**, the handoff marker follows the original intro duration rounde
 nearest frame of the selected audio. The original files stay separate.
 
 For a paired replacement, import the **whole song** from the set editor.
-The default repeats just the theme. **Repeat full song** moves the return
+The default repeats just the theme. **Intro → Loop → Intro** moves the return
 to the start of the intro. Use **Exit set** to return to the original
 theme view. Only explicitly configured, structurally matching two-part
 playlists receive this treatment. Names alone never create sets.
@@ -107,12 +122,28 @@ game commands, speed curves, conditional transitions or encoder artifacts.
 
 ## Export
 
-For a supported replacement intro/theme set, select a **Continuous**
-custom loop. The mod plays the opening once and repeats A up to B.
-When A is zero, the entire range up to B repeats. Export omits audio
-after B and leaves the source file intact. Other custom modes and custom
-loops on single sources remain preview only. **Game loop** still uses
-the original intro length and the selected preset repeat behavior.
+For an eligible single-song playlist, import a replacement, pause where
+the opening ends and click **Create intro**. This creates a **Continuous**
+region with A at the playhead and B at the end of the song. Adjust A or B
+and choose what happens after B. Existing paired sets also offer these
+choices on custom continuous loops.
+
+| Repeat choice | Preview and intended game schedule |
+| --- | --- |
+| Intro → Loop → Loop | Play from the start to B, then repeat A–B |
+| Intro → Loop → Intro | Repeat from the start to B, including the opening |
+
+Changing this choice preserves A. If A is zero the choices sound the same.
+Export omits audio after B and keeps the input intact. Other custom repeat
+modes remain preview only. **Game loop** restores the preset on paired sets.
+
+Single-file intro export is experimental. It produces one WEM and a bank
+with the same object layout. In-game playback of the opening depends on
+transition behavior. Check both the first pass and the first return before
+using a mod. For supported automated single-song playlists, export
+neutralizes the original clip curves and uses your fades. Other
+automation layouts remain unsupported. See the
+[bank findings](omega-strikers.md#single-file-intro-experiment).
 
 Reprise creates or reuses `Output/Omega Strikers` on export
 for a game named Omega Strikers. An existing **Mod output root** replaces
@@ -133,6 +164,43 @@ Replacements, the per-song repeat choice and custom loops are session
 edits. Saving and reopening projects and supporting more complex sets
 need additional work. Custom timing is experimental and in-game playback
 remains unverified.
+
+## Missing original audio
+
+If the original media is missing, the waveform shows the required numeric
+WEM filename and the configured extracted audio folder. Export that file
+from FModel into the folder or its Media subfolder. Click **Rescan game
+audio** beside **Add game**. Keep a single copy of each numeric WEM in
+the scanned tree. The waveform drop target imports replacement audio.
+
+## Music Reconciler
+
+Select the game with the supported original Omega Strikers bank. Open
+**Music Reconciler** below the library and select 2–64 local Pak files
+together. Review each WEM ID, track title, duration and source package.
+Identical independent audio is included once. For conflicts, choose a
+source from the dropdown. A full-song repeat changes shared playlist
+settings, so choose its linked intro and theme from the same package.
+
+Choose **Export combined mod** and name the new Pak. Reprise checks the
+output against the selected media and rebuilt bank before publishing.
+Use the combined Pak on its own. The source mods stay untouched.
+
+A missing `mus.bnk` in a mod is a warning. These files remain selectable.
+**Game timing** keeps the original schedule, so a replacement can cut off
+or repeat early. **Mod timing** carries verified bank changes. Even if two
+WEMs are byte-identical, different timing requires a choice. If no selected
+track needs bank edits, the combined Pak contains only WEMs. The original
+game bank is still needed to identify supported sources.
+
+The reader accepts uncompressed Pak v3 music overlays mounted at the
+Omega Strikers `WwiseAudio/` folder with numeric `Media/*.wem` files and
+an optional `Event/mus.bnk`, or directly at `WwiseAudio/Media/` with
+numeric WEM filenames. It rejects extra assets, unsupported bank revisions,
+unexplained bank edits and compressed or encrypted entries. The list
+shows packaged replacements, including any unchanged media bundled by
+a mod author. Original WEMs are not required for this check. Playback in
+the game remains unverified.
 
 ## Planned mod manager
 

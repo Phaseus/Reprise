@@ -11,6 +11,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     {
         public string? Replacement;
         public bool Full;
+        public AudioFades Fades;
         public List<LoopRegion> OriginalLoops { get; } = [];
         public List<LoopRegion> SetLoops { get; } = [];
         public List<LoopRegion> ReplacementLoops { get; } = [];
@@ -53,7 +54,22 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     public string FileLabel => Audio == null ? "No audio loaded" :
         $"{(InSet && !Replacement ? "Original intro + theme" : Path.GetFileName(ActivePath))}   ·   {Audio.Rate / 1000d:0.###} kHz   ·   {(Audio.Channels == 2 ? "Stereo" : "Mono")}";
     public string? ActivePath => Replacement ? Current.Replacement : track?.AudioPath;
-    public string Status { get => status; set { status = value; Changed(nameof(Status)); } }
+    public string Status { get => status; set { status = value; Changed(nameof(Status), nameof(AudioMessage)); } }
+    public string OriginalBank
+    {
+        get
+        {
+            var banks = tracks.Where(t => t.CanPackage && t.BankPath != null).Select(t => t.BankPath!)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            return banks.Length == 1 ? banks[0] :
+                throw new InvalidOperationException("Select a game folder with one supported original Omega Strikers mus.bnk.");
+        }
+    }
+
+    public string MusicTitle(uint id) => tracks.FirstOrDefault(t => t.Id == id)?.Title ?? $"Track {id}";
+    public string AudioMessage => !Replacement && track != null ?
+        track.Issue ?? (InSet ? tracks.FirstOrDefault(t => t.BankPath == track.BankPath && t.Id == track.IntroId)?.Issue : null)
+        ?? Status : Status;
     public bool HasTrack => track != null;
     public bool ShowEditor => HasTrack || Replacement;
     public bool HasReplacement => Current.Replacement != null;
@@ -64,16 +80,19 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     public bool Exporting => export != null;
     public bool Playing => player?.Playing == true;
     public bool HasPair => track?.IntroId != null;
-    public bool Full => Current.Full;
+    public bool Full => IsCustom ? Region.RepeatFromStart : Current.Full;
+    public bool CanCreateIntro => Replacement && HasAudio && track?.CanCreateIntro == true;
+    public bool ShowRepeatChoice => ShowPair || CanCreateIntro && IsCustom;
+    public string RepeatCaption => IsCustom ? "After B" : $"After the {Title}";
     public bool InSet { get; private set; }
     private LibraryTrack? Theme => HasPair ? track : track == null ? null :
         tracks.FirstOrDefault(t => t.BankPath == track.BankPath && t.IntroId == track.Id);
     public bool CanOpenSet => Theme != null && !InSet;
     private int GameSplit => !InSet || Audio == null ? 0 :
         (int)Math.Round(track!.IntroMs!.Value * Audio.Rate / 1000, MidpointRounding.AwayFromZero);
-    private bool CustomPair => InSet && Replacement && IsCustom && LoopIssue == null;
+    private bool CustomPair => Replacement && IsCustom && LoopIssue == null && (InSet || CanCreateIntro && Region.Start > 0);
     public int Split => CustomPair ? (Region.Start == 0 ? Region.End / 2 : Region.Start) : GameSplit;
-    public bool ShowPair => InSet && HasAudio && (CustomPair || !TooShort);
+    public bool ShowPair => HasAudio && (CustomPair || InSet && !TooShort);
     public bool InIntro => ShowPair && Frame < Split;
     public string IntroCaption => $"01   Intro   {Clock(Split, true)}";
     public string ThemeCaption => $"02   Theme   {Clock(Math.Max(0, (CustomPair ? Region.End : Audio?.Frames ?? 0) - Split), true)}";
@@ -81,6 +100,27 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     public string Elapsed => Clock(Frame);
     public string Duration => Clock(Audio?.Frames ?? 0);
     public double Volume { get => volume; set { volume = value; player?.SetVolume(value); Changed(nameof(Volume)); } }
+    public decimal? FadeInMs
+    {
+        get => Current.Fades.InMs;
+        set => SetFades(Current.Fades with { InMs = value ?? 0 });
+    }
+
+    public decimal? FadeOutMs
+    {
+        get => Current.Fades.OutMs;
+        set => SetFades(Current.Fades with { OutMs = value ?? 0 });
+    }
+
+    private void SetFades(AudioFades fades)
+    {
+        if (Current.Fades == fades || fades.InMs is < 0 or > 60000 || fades.OutMs is < 0 or > 60000) return;
+        Current.Fades = fades;
+        player?.Cursor.SetFades(fades);
+        Changed(nameof(FadeInMs), nameof(FadeOutMs));
+    }
+
+    public bool ReplacesAutomation => CanCreateIntro && track?.HasAutomation == true;
     public decimal? WheelStep { get; set; } = 10;
     public int RegionIndex => selectedRegion;
     public bool IsCustom => selectedRegion > 0;
@@ -89,11 +129,14 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     public string StartTime => Clock(Region.Start, true);
     public string EndTime => Clock(Region.End, true);
     public int Repeat => (int)Region.Mode;
-    private string? LoopIssue => !HasPair ? "Custom export needs a supported intro/theme set." :
+    private string? LoopIssue => !HasPair && !CanCreateIntro ? "This track has no supported repeating playlist." :
         Region.Mode != RepeatMode.Continuous ? "Choose Continuous for custom loop export." :
         Region.End < 2 ? "Choose a longer loop for export." : null;
     public string RegionInfo => IsCustom ? (!Replacement || track?.CanPackage != true ? "Preview loop" :
-        LoopIssue ?? "Export plays to B, then repeats A–B. Audio after B is excluded.") :
+        LoopIssue ?? (CanCreateIntro ? "Experimental single WEM   ·   Test the first pass and repeat in game. Audio after B is excluded." :
+            Full ? "Repeat from the beginning through B. Audio after B is excluded." :
+            "Export plays to B, then repeats A–B. Audio after B is excluded.")) :
+        CanCreateIntro ? "Pause at the end of the intro and choose Create intro, or move A to set the loop start." :
         ShowPair ? "Playlist timing   ·   Drag a handle to try a custom loop." :
         "Drag a handle or enter a time to create a preview loop.";
     private bool TooShort => InSet && Audio != null && Audio.Frames <= GameSplit;
@@ -139,6 +182,8 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     {
         if (Exporting)
             return;
+        var previous = game == Game ? track : null;
+        var priorTracks = (game == Game ? tracks : []).ToLookup(t => (t.Id, t.BankPath));
         ClearAudio();
         Game = game;
         tracks = [];
@@ -158,9 +203,16 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
                 return;
             tracks = library.Tracks;
             foreach (var item in tracks)
-                songs.TryAdd((game.Name, item), new());
+            {
+                var old = priorTracks[(item.Id, item.BankPath)].FirstOrDefault();
+                if (old != null && old != item && songs.Remove((game.Name, old), out var edits))
+                    songs[(game.Name, item)] = edits;
+                else
+                    songs.TryAdd((game.Name, item), new());
+            }
             Filter();
-            var first = tracks.FirstOrDefault(t => t.IntroId != null && t.AudioPath != null)
+            var first = tracks.FirstOrDefault(t => previous != null && t.Id == previous.Id && t.BankPath == previous.BankPath)
+                        ?? tracks.FirstOrDefault(t => t.IntroId != null && t.AudioPath != null)
                         ?? tracks.FirstOrDefault(t => t.AudioPath != null) ?? tracks.FirstOrDefault();
             if (first == null)
                 Status = "No music found. Choose an extracted bank or media folder in Game settings.";
@@ -238,8 +290,9 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
                 return;
             }
             var settings = Game;
-            var opening = InSet && !replacement ?
-                tracks.FirstOrDefault(t => t.BankPath == track!.BankPath && t.Id == track.IntroId)?.AudioPath : null;
+            var intro = InSet && !replacement ?
+                tracks.FirstOrDefault(t => t.BankPath == track!.BankPath && t.Id == track.IntroId) : null;
+            var opening = intro?.AudioPath;
             bool join = InSet && !replacement;
             double? duration = track?.IntroMs;
             var clip = await Task.Run(async () =>
@@ -247,7 +300,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
                 Task<PreviewAudio> Decode(string file) => PreviewAudio.LoadAsync(file,
                     settings?.Ffmpeg ?? "", settings?.Vgmstream ?? "", op.Token);
                 if (join && opening == null)
-                    throw new InvalidDataException("Missing original intro. Import a full song to preview this set.");
+                    throw new InvalidDataException(intro?.Issue ?? $"Missing original intro: {track?.IntroId}.wem. Add it under {settings?.Assets} and rescan game audio.");
                 var audio = await Decode(path);
                 if (!join) return audio;
                 return PreviewAudio.Join(await Decode(opening!), audio, duration!.Value, op.Token);
@@ -256,6 +309,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
                 return;
             Audio = clip;
             player = new Player(clip);
+            player.Cursor.SetFades(Current.Fades);
             Custom.RemoveAll(r => r.End > clip.Frames);
             UpdatePreset();
             Status = TooShort ? "Too short for the game intro. Set custom points or choose a longer song." :
@@ -285,6 +339,8 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
             name = "Game loop";
             repeat = RepeatMode.Continuous;
         }
+        else if (ReplacesAutomation)
+            repeat = RepeatMode.Continuous;
         else if (clip.FileLoop is { } loop)
         {
             start = (int)loop.StartSample;
@@ -298,6 +354,12 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
 
     public void SetFull(bool full)
     {
+        if (IsCustom)
+        {
+            Custom[selectedRegion - 1] = Region with { RepeatFromStart = full };
+            SelectRegion(selectedRegion);
+            return;
+        }
         Current.Full = full;
         UpdatePreset();
     }
@@ -309,6 +371,20 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
         selectedRegion = index;
         player!.Cursor.SetRegion(Region);
         NotifyRegion();
+    }
+
+    public void CreateIntro()
+    {
+        if (!CanCreateIntro || Audio == null) return;
+        int split = Frame;
+        if (Playing || split <= 0 || split >= Audio.Frames)
+        {
+            Status = "Pause inside the song where the intro should end, then choose Create intro.";
+            return;
+        }
+        Custom.Add(new("Custom", split, Audio.Frames, RepeatMode.Continuous));
+        SelectRegion(Custom.Count);
+        Status = "Intro ends at A. Set B to the loop end and choose what plays next.";
     }
 
     public void AddRegion()
@@ -330,7 +406,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     public void EditRegion(int start, int end, int mode)
     {
         if (Audio == null || mode < 0) return;
-        var edited = new LoopRegion("Custom", start, end, (RepeatMode)mode);
+        var edited = new LoopRegion("Custom", start, end, (RepeatMode)mode) { RepeatFromStart = IsCustom && Full };
         edited.Validate(Audio.Frames);
         if (!IsCustom)
         {
@@ -346,7 +422,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     private void NotifyRegion()
     {
         Changed(nameof(Full), nameof(RegionIndex), nameof(RegionNames), nameof(StartTime), nameof(EndTime),
-            nameof(ShowPair), nameof(InIntro), nameof(IntroCaption), nameof(ThemeCaption),
+            nameof(ShowPair), nameof(ShowRepeatChoice), nameof(RepeatCaption), nameof(InIntro), nameof(IntroCaption), nameof(ThemeCaption),
             nameof(Repeat), nameof(IsCustom), nameof(RegionInfo), nameof(CanExport), nameof(ExportHint));
         TimelineChanged?.Invoke();
     }
@@ -478,7 +554,8 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
                 return OmegaStrikersPackage.ModPaths(directory, modName);
             }, op.Token);
             var request = new ConversionRequest(bank, track.Id, Current.Replacement!, folder, game.Ffmpeg,
-                game.Console, track.IntroId, IsCustom ? Region.Start == 0 : Full, game.Assets, IsCustom ? Region : null);
+                game.Console, track.IntroId, HasPair && (IsCustom ? Region.ReturnFrame == 0 : Full), game.Assets,
+                IsCustom || ReplacesAutomation ? Region : null, Current.Fades);
             var conversion = await Task.Run(() => ReplacementConverter.ConvertAsync(request, op.Token), op.Token);
             Status = "Checking package contents…";
             await Task.Run(() => OmegaStrikersPackage.CreateAsync(folder, bank, output, op.Token, conversion), op.Token);

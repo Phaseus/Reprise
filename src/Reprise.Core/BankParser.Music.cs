@@ -87,15 +87,24 @@ internal sealed partial class BankParser
     {
         uint automations = body.UInt32();
         CheckCount(body, automations, 12, "clip automation");
+        var curves = new List<ClipAutomation>();
         for (int i = 0; i < automations; i++)
         {
             token.ThrowIfCancellationRequested();
-            if (body.UInt32() >= clipCount)
+            uint clipIndex = body.UInt32();
+            if (clipIndex >= clipCount)
                 throw new InvalidDataException("Automation references a nonexistent clip.");
-            body.UInt32(); // automation type
+            uint type = body.UInt32();
             uint points = body.UInt32();
             CheckCount(body, points, 12, "automation point");
-            body.Child(points * 12).SkipRest();
+            var values = new List<AutomationPoint>();
+            for (int point = 0; point < points; point++)
+            {
+                token.ThrowIfCancellationRequested();
+                long offset = Position;
+                values.Add(new(body.Single(), body.Single(), body.UInt32(), offset));
+            }
+            curves.Add(new(clipIndex, type, values));
         }
         uint parent = ReadNodeBase(body, out _);
         byte trackType = body.Byte();
@@ -103,7 +112,7 @@ internal sealed partial class BankParser
             throw new UnsupportedMusicLayout($"Unsupported track type {trackType}.");
         int lookAhead = body.Int32();
         RequireEnd(body);
-        music.Tracks.Add(new(id, parent, trackType, lookAhead) { AutomationCount = automations });
+        music.Tracks.Add(new(id, parent, trackType, lookAhead) { Automations = curves });
     }
 
     private MusicNode ReadNode(Region body, uint id, byte type, long offset)

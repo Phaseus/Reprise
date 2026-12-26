@@ -148,6 +148,176 @@ public sealed class ConversionTests : IDisposable
         Assert.Equal(20001, result.Pcm.SampleCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OneFileIntroPreservesStructureAndVerifiesSchedule(bool repeatIntro)
+    {
+        byte[] original = SinglePlaylist();
+        File.WriteAllBytes(request.BankPath, original);
+        var result = await ConvertSet(request with
+        {
+            IntroId = null,
+            CustomLoop = new("Custom", 12000, 36000, RepeatMode.Continuous) { RepeatFromStart = repeatIntro }
+        });
+        Assert.Equal(original, File.ReadAllBytes(request.BankPath));
+        Assert.Equal(36000, Assert.Single(result.Parts).Metadata.SampleCount);
+        Assert.Equal(tools.Decoded![..(36000 * 4)], tools.Combined.ToArray());
+        Assert.Equal(repeatIntro ? 0 : 12000, result.Bank.SingleFileReturnFrame);
+        var copy = await SoundBankInspector.InspectAsync(result.Bank.OutputPath!, default, true).SingleAsync();
+        Assert.Equal(original.Length, copy.FileSize);
+        Assert.Single(copy.Music!.Routes);
+        var timing = copy.Music.Nodes.Single(n => n.Id == 50).Timing!;
+        Assert.Equal(repeatIntro ? 0 : 250, timing.EntryCandidateMs);
+        Assert.Equal(750, timing.ExitCandidateMs);
+        Assert.Equal(750, timing.DurationMs);
+        Assert.Equal(0, Assert.Single(copy.Clips).BeginTrimMs);
+        Assert.Equal(repeatIntro, copy.Music.Nodes.Single(n => n.Id == 40).Rules.Single().PlayPreEntry);
+        string hash = Convert.ToHexString(SHA256.HashData(original));
+        string output = Path.Combine(root.FullName, "single.pak");
+        var package = await OmegaStrikersPackage.CreateAsync(request.OutputDirectory, request.BankPath,
+            output, hash, default, result);
+        Assert.Equal(2, package.Files.Count);
+        string other = Path.Combine(root.FullName, "other.pak");
+        File.Copy(output, other);
+        using var merge = await MusicReconciler.OpenAsync(request.BankPath, [output, other], hash, default);
+        Assert.All(merge.Options, o => Assert.Equal(result.Bank.SingleFileReturnFrame, o.ReturnFrame));
+        string merged = Path.Combine(root.FullName, "merged.pak");
+        await merge.WriteAsync(merged, new Dictionary<uint, string>());
+        Assert.Equal(File.ReadAllBytes(output), File.ReadAllBytes(merged));
+    }
+
+    private static void Curve(BinaryWriter writer, uint type, params (float Seconds, float Value, uint Shape)[] points)
+    {
+        writer.Write(0u);
+        writer.Write(type);
+        writer.Write((uint)points.Length);
+        foreach (var point in points)
+        {
+            writer.Write(point.Seconds);
+            writer.Write(point.Value);
+            writer.Write(point.Shape);
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task AutomatedLoopFlattensOnlySupportedEnvelopes(int kind)
+    {
+        var input = SinglePlaylist(automation: w =>
+        {
+            w.Write(kind == 4 ? 2u : 1u);
+            if (kind == 0)
+                Curve(w, 0, (-0.000004f, 0, 9), (.1f, 0, 4), (.2f, -.3f, 4), (1, -.3f, 4));
+            else
+                Curve(w, 3, (0, 0, 1), (.01f, 1, 9));
+            if (kind == 4) Curve(w, 4, (0, 1, 9), (.9f, 1, 7), (1, 0, 9));
+        });
+        File.WriteAllBytes(request.BankPath, input);
+        var result = await ConvertSet(request with { IntroId = null,
+            CustomLoop = new("Loop", 12000, 36000, RepeatMode.Continuous), Fades = new(100, 150) });
+        Assert.Equal(input, File.ReadAllBytes(request.BankPath));
+        var copy = await SoundBankInspector.InspectAsync(result.Bank.OutputPath!, default, true).SingleAsync();
+        Assert.Equal(input.Length, copy.FileSize);
+        var curves = Assert.Single(copy.Music!.Tracks).Automations;
+        Assert.Equal(kind == 4 ? 2 : 1, curves.Count);
+        foreach (var curve in curves)
+        {
+            Assert.Equal(0f, curve.Points[0].Seconds);
+            Assert.Equal(.75f, curve.Points[^1].Seconds);
+            Assert.All(curve.Points, p => Assert.Equal(curve.Type == 0 ? 0f : 1f, p.Value));
+        }
+        Assert.Contains(result.Bank.Edits, e => e.Field == BankField.AutomationValue && e.Width == 4);
+        var hash = Convert.ToHexString(SHA256.HashData(input));
+        await OmegaStrikersPackage.CreateAsync(request.OutputDirectory, request.BankPath,
+            Path.Combine(root.FullName, "auto.pak"), hash, default, result);
+    }
+
+    [Theory]
+    [InlineData(1, .1f, 1)]
+    [InlineData(3, 0f, 1)]
+    [InlineData(3, .1f, 12)]
+    public async Task UnknownOrUnorderedAutomationCannotExport(uint type, float time, uint shape)
+    {
+        File.WriteAllBytes(request.BankPath, SinglePlaylist(automation: w =>
+        {
+            w.Write(1u);
+            Curve(w, type, (0, 0, shape), (time, 1, 9));
+        }));
+        await Assert.ThrowsAsync<ArgumentException>(() => ConvertSet(request with { IntroId = null,
+            CustomLoop = new("Loop", 12000, 36000, RepeatMode.Continuous) }));
+        Assert.Null(tools.Decoded);
+        Assert.False(Directory.Exists(request.OutputDirectory));
+    }
+
+    [Theory]
+    [InlineData(48010, false)]
+    [InlineData(48011, true)]
+    public async Task OnlyCompleteReplacementCanRepairAnIsolatedSizeMismatch(int samples, bool wrongDuration)
+    {
+        File.WriteAllBytes(request.BankPath, SinglePlaylist(memorySize: 123456));
+        // 48,010 frames at 40 kHz match the fixture's 1200.25 ms exactly.
+        File.WriteAllBytes(Path.Combine(root.FullName, "58.wem"), Riff(Format(samples, 40000), Data()));
+        var plain = request with { IntroId = null };
+        await Assert.ThrowsAsync<InvalidDataException>(() => ConvertSet(plain));
+        var custom = plain with { CustomLoop = new("Loop", 12000, 36000, RepeatMode.Continuous) };
+        if (wrongDuration)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => ConvertSet(custom));
+            Assert.Null(tools.Decoded);
+            return;
+        }
+        var result = await ConvertSet(custom);
+        Assert.Contains(result.Bank.Warnings, w => w.Contains("byte count differs"));
+        Assert.Equal(result.Parts[0].Size, result.Bank.Edits.Single(e => e.Field == BankField.InMemoryMediaSize).After);
+    }
+
+    [Fact]
+    public async Task NonfiniteAutomationRejectedByParser()
+    {
+        File.WriteAllBytes(request.BankPath, SinglePlaylist(automation: w =>
+        {
+            w.Write(1u);
+            Curve(w, 3, (0, float.NaN, 1), (.2f, 1, 9));
+        }));
+        var report = await SoundBankInspector.InspectAsync(request.BankPath, default, true).SingleAsync();
+        Assert.Contains(report.Diagnostics, d => d.Severity == Severity.Error && d.Chunk == "HIRC");
+    }
+
+    [Fact]
+    public async Task PreviewAndSplitExportApplyTheSameFadesThroughB()
+    {
+        var fades = new AudioFades(400, 200);
+        var loop = new LoopRegion("Loop", 12000, 36000, RepeatMode.Continuous);
+        await ConvertSet(request with { CustomLoop = loop, Fades = fades });
+        byte[] source = tools.Decoded!;
+        var cursor = new PreviewCursor(new(source, 48000, 2, [], null));
+        cursor.SetRegion(loop);
+        cursor.SetFades(fades);
+        byte[] preview = new byte[loop.End * 4];
+        Assert.Equal(preview.Length, cursor.Read(preview));
+        Assert.Equal(preview, tools.Combined.ToArray());
+        Assert.Equal(0, BitConverter.ToInt32(preview, 0));
+        Assert.Equal(0, BitConverter.ToInt32(preview, preview.Length - 4));
+        Assert.Equal(source[80000..88000], preview[80000..88000]);
+        byte[] repeat = new byte[400];
+        cursor.Read(repeat);
+        Assert.Equal(preview[(loop.Start * 4)..(loop.Start * 4 + 400)], repeat);
+    }
+
+    [Fact]
+    public async Task SingleFileLoopRejectsUnknownTransitionBeforeDecoding()
+    {
+        File.WriteAllBytes(request.BankPath, SinglePlaylist(false));
+        await Assert.ThrowsAsync<ArgumentException>(() => ConvertSet(request with
+        {
+            IntroId = null, CustomLoop = new("Custom", 12000, 36000, RepeatMode.Continuous)
+        }));
+        Assert.Null(tools.Decoded);
+    }
+
     [Fact]
     public async Task RejectsInvalidCustomLoopBeforeDecoding()
     {

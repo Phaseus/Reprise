@@ -7,7 +7,8 @@ internal static partial class PakV3
 {
     private const int MaxEntries = 257;
 
-    // Restrict extraction to the exact contiguous layout produced by WriteAsync.
+    // Keep the serialized mount and names for verification. Only canonical numeric WEMs
+    // and the exact bank path may be staged, regardless of the mount.
     internal static async Task<uint[]> ReadMusicAsync(string path, string directory, long bankLength, CancellationToken token)
     {
         await using var pak = File.OpenRead(path);
@@ -25,9 +26,13 @@ internal static partial class PakV3
         if (!SHA1.HashData(bytes).AsSpan().SequenceEqual(digest))
             throw new InvalidDataException("Pak index checksum mismatch.");
         using var index = new BinaryReader(new MemoryStream(bytes));
-        RequireString(index, OmegaStrikersPackage.Mount);
+        const string mediaMount = OmegaStrikersPackage.Mount + "Media/";
+        bool mediaRoot = index.ReadInt32() == mediaMount.Length + 1;
+        string mount = mediaRoot ? mediaMount : OmegaStrikersPackage.Mount;
+        index.BaseStream.Position = 0;
+        RequireString(index, mount);
         int count = index.ReadInt32();
-        if (count is < 2 or > MaxEntries) throw new InvalidDataException("Invalid music Pak entry count.");
+        if (count is < 1 or > MaxEntries) throw new InvalidDataException("Invalid music Pak entry count.");
         var entries = new List<(string Name, string File, long Length)>();
         var ids = new HashSet<uint>();
         long offset = 0;
@@ -45,16 +50,17 @@ internal static partial class PakV3
             index.ReadBytes(20);
             if (index.ReadByte() != 0 || index.ReadInt32() != 0)
                 throw new InvalidDataException("Unsupported Pak flags.");
-            if (name == "Event/mus.bnk" && !bank && dataSize == bankLength)
+            string relative = mediaRoot ? "Media/" + name : name;
+            if (relative == "Event/mus.bnk" && !bank && dataSize == bankLength)
                 bank = true;
-            else if (name.Length <= 10 || !uint.TryParse(name.AsSpan(6, name.Length - 10), out uint id) ||
-                id == 0 || name != $"Media/{id}.wem" || !ids.Add(id))
+            else if (relative.Length <= 10 || !uint.TryParse(relative.AsSpan(6, relative.Length - 10), out uint id) ||
+                id == 0 || relative != $"Media/{id}.wem" || !ids.Add(id))
                 throw new InvalidDataException($"Unexpected, duplicate or incompatible Pak entry: {name}.");
             entries.Add((name, Path.Combine(directory, Path.GetFileName(name)), dataSize));
             offset += HeaderSize + dataSize;
         }
-        if (!bank || offset != start || index.BaseStream.Position != size)
-            throw new InvalidDataException("Expected one mus.bnk and contiguous numeric WEM entries.");
+        if (ids.Count == 0 || offset != start || index.BaseStream.Position != size)
+            throw new InvalidDataException("Expected contiguous numeric WEM entries and at most one mus.bnk.");
 
         var inputs = new List<Input>();
         try
@@ -74,7 +80,7 @@ internal static partial class PakV3
                     remaining -= n;
                 }
             }
-            await VerifyAsync(pak, OmegaStrikersPackage.Mount, inputs.ToArray(), token);
+            await VerifyAsync(pak, mount, inputs.ToArray(), token);
             return ids.ToArray();
         }
         finally

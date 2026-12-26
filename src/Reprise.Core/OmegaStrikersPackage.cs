@@ -167,7 +167,7 @@ public static class OmegaStrikersPackage
             conversion.Pcm.SampleRateHz != combined.SampleRateHz))
             throw new InvalidDataException("The package timing does not match the conversion.");
         var plan = ReplacementSimulator.Preview(baseline, main, intro, new(directory, null, combined, null),
-            conversion?.Bank.SplitSample);
+            conversion?.Bank.SplitSample ?? conversion?.Bank.SingleFileReturnFrame);
         if (intro is uint idIntro && plan.Sequence?.SplitSample != metadata[idIntro].SampleCount)
             throw new InvalidDataException("The intro length does not match the expected split.");
         var edits = BankPatchPlan.Create(baseline, plan, full, sizes);

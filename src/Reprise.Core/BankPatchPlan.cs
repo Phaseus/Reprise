@@ -4,7 +4,8 @@ using System.Text.Json.Serialization;
 namespace Reprise.Core;
 
 [JsonConverter(typeof(JsonStringEnumConverter<BankField>))]
-public enum BankField { ClipSourceDurationMs, SegmentDurationMs, ExitPositionMs, PlaylistLoop, InMemoryMediaSize }
+public enum BankField { ClipSourceDurationMs, SegmentDurationMs, ExitPositionMs, PlaylistLoop, InMemoryMediaSize,
+    ClipPlayAtMs, BeginTrimMs, EndTrimMs, EntryPositionMs, PlayPreEntry, AutomationSeconds, AutomationValue }
 
 /// <summary>One fixed-width v145 field. Offset is absolute from the start of the bank.</summary>
 public sealed record BankEdit(BankField Field, uint ObjectId, uint? ItemId, long Offset,
@@ -12,6 +13,8 @@ public sealed record BankEdit(BankField Field, uint ObjectId, uint? ItemId, long
 {
     public int Width => Field switch
     {
+        BankField.AutomationSeconds or BankField.AutomationValue => sizeof(float),
+        BankField.PlayPreEntry => sizeof(byte),
         BankField.PlaylistLoop => sizeof(short),
         BankField.InMemoryMediaSize => sizeof(uint),
         _ => sizeof(double)
@@ -19,7 +22,11 @@ public sealed record BankEdit(BankField Field, uint ObjectId, uint? ItemId, long
 
     internal void Encode(Span<byte> destination, double value)
     {
-        if (Field == BankField.PlaylistLoop)
+        if (Field is BankField.AutomationSeconds or BankField.AutomationValue)
+            BinaryPrimitives.WriteSingleLittleEndian(destination, (float)value);
+        else if (Field == BankField.PlayPreEntry)
+            destination[0] = checked((byte)value);
+        else if (Field == BankField.PlaylistLoop)
             BinaryPrimitives.WriteInt16LittleEndian(destination, checked((short)value));
         else if (Field == BankField.InMemoryMediaSize)
             BinaryPrimitives.WriteUInt32LittleEndian(destination, checked((uint)value));
@@ -49,7 +56,27 @@ internal static class BankPatchPlan
             throw new InvalidDataException("Some HIRC objects were not fully resolved. Cannot exclude shared references.");
 
         var edits = new List<BankEdit>();
-        AddPart(bank, preview.Main, edits, encodedSizes);
+        AddPart(bank, preview.Main, edits, encodedSizes, preview.SingleFileLoop);
+        if (preview.SingleFileLoop)
+        {
+            var part = preview.Main;
+            var segment = music.Nodes.Single(n => n.Id == part.SegmentId);
+            var playlist = music.Nodes.Single(n => n.Id == segment.ParentId);
+            CheckParent(music, playlist);
+            var rule = playlist.Rules.Single();
+            var entry = segment.Timing!.Markers[0];
+            var clip = bank.Clips.Single(c => c.TrackId == part.TrackId);
+            var start = part.Proposed!.EntryMs;
+            // AkTrackSrcInfo stores play-at and signed trims immediately before duration.
+            edits.Add(new(BankField.ClipPlayAtMs, part.TrackId, null, clip.Offset + 12, clip.PlayAtMs, 0));
+            edits.Add(new(BankField.BeginTrimMs, part.TrackId, null, clip.Offset + 20, clip.BeginTrimMs, 0));
+            edits.Add(new(BankField.EndTrimMs, part.TrackId, null, clip.Offset + 28, clip.EndTrimMs, 0));
+            edits.Add(new(BankField.EntryPositionMs, segment.Id, entry.Id, entry.Offset + MarkerPositionOffset,
+                entry.PositionMs, start));
+            // Preserve the switch's incoming rule. Suppress pre-entry on the playlist transition only.
+            if (start > 0)
+                edits.Add(new(BankField.PlayPreEntry, playlist.Id, null, rule.PreEntryOffset, 1, 0));
+        }
         if (preview.Intro != null)
         {
             AddPart(bank, preview.Intro, edits, encodedSizes);
@@ -86,7 +113,7 @@ internal static class BankPatchPlan
     }
 
     private static void AddPart(BankReport bank, PartPreview part, List<BankEdit> edits,
-        IReadOnlyDictionary<uint, uint>? encodedSizes)
+        IReadOnlyDictionary<uint, uint>? encodedSizes, bool singleFileLoop = false)
     {
         var proposed = part.Proposed ?? throw new InvalidDataException(
             $"Cannot change source {part.SourceId}. {part.ProposalBlocked}");
@@ -97,8 +124,24 @@ internal static class BankPatchPlan
         var timing = segment.Timing!;
         var marker = timing.Markers[^1];
         CheckParent(music, segment);
-        if (track.AutomationCount != 0)
-            throw new InvalidDataException($"Track {track.Id} has clip automation. Retiming it is unsupported.");
+        if (track.Automations.Count != 0)
+        {
+            if (!singleFileLoop || !IntroPlaylist.SupportedAutomation(track.Automations))
+                throw new InvalidDataException($"Track {track.Id} has clip automation. Choose a supported custom single-file loop.");
+            // v145 fade envelopes use linear unity (1), volume automation uses zero for unity.
+            // Flat curves keep the original shape records and interpolation codes in place.
+            foreach (var curve in track.Automations)
+            {
+                for (int i = 0; i < curve.Points.Count; i++)
+                {
+                    var point = curve.Points[i];
+                    float seconds = (float)(proposed.SourceDurationMs / 1000 * i / (curve.Points.Count - 1));
+                    edits.Add(new(BankField.AutomationSeconds, track.Id, curve.Type, point.Offset, point.Seconds, seconds));
+                    edits.Add(new(BankField.AutomationValue, track.Id, curve.Type, point.Offset + sizeof(float),
+                        point.Value, curve.Type == 0 ? 0 : 1));
+                }
+            }
+        }
         if (bank.Sources.Any(s => s.TrackId == track.Id && (s.StreamType == 1 ||
                 s.PluginId is not (0x00040001 or 0x00010001))))
             throw new InvalidDataException($"Unsupported or prefetched track source on track {track.Id}.");
@@ -150,16 +193,32 @@ internal static class BankPatchPlan
 
         foreach (var edit in edits)
         {
+            if (edit.Field is BankField.AutomationSeconds or BankField.AutomationValue)
+            {
+                var track = copy.Music.Tracks.Single(t => t.Id == edit.ObjectId);
+                var curve = track.Automations.Single(c => c.Type == edit.ItemId);
+                int relative = edit.Field == BankField.AutomationSeconds ? 0 : sizeof(float);
+                var point = curve.Points.Single(p => p.Offset + relative == edit.Offset);
+                RequireField(edit, point.Offset + relative, relative == 0 ? point.Seconds : point.Value);
+                continue;
+            }
             if (edit.Field == BankField.InMemoryMediaSize)
             {
                 var source = copy.Sources.Single(s => s.TrackId == edit.ObjectId && s.SourceId == edit.ItemId);
                 RequireField(edit, source.Offset + MediaSizeOffset, source.InMemorySize);
                 continue;
             }
-            if (edit.Field == BankField.ClipSourceDurationMs)
+            if (edit.Field is BankField.ClipSourceDurationMs or BankField.ClipPlayAtMs or BankField.BeginTrimMs or BankField.EndTrimMs)
             {
                 var clip = copy.Clips.Single(c => c.TrackId == edit.ObjectId);
-                RequireField(edit, clip.Offset + ClipDurationOffset, clip.SourceDurationMs);
+                var (offset, value) = edit.Field switch
+                {
+                    BankField.ClipPlayAtMs => (12, clip.PlayAtMs),
+                    BankField.BeginTrimMs => (20, clip.BeginTrimMs),
+                    BankField.EndTrimMs => (28, clip.EndTrimMs),
+                    _ => (ClipDurationOffset, clip.SourceDurationMs)
+                };
+                RequireField(edit, clip.Offset + offset, value);
                 continue;
             }
             var node = copy.Music.Nodes.Single(n => n.Id == edit.ObjectId);
@@ -168,8 +227,13 @@ internal static class BankPatchPlan
                 case BankField.SegmentDurationMs:
                     RequireField(edit, node.Timing!.DurationOffset, node.Timing.DurationMs);
                     break;
+                case BankField.PlayPreEntry:
+                    var rule = node.Rules.Single();
+                    RequireField(edit, rule.PreEntryOffset, rule.PlayPreEntry ? 1 : 0);
+                    break;
+                case BankField.EntryPositionMs:
                 case BankField.ExitPositionMs:
-                    var marker = node.Timing!.Markers[^1];
+                    var marker = edit.Field == BankField.EntryPositionMs ? node.Timing!.Markers[0] : node.Timing!.Markers[^1];
                     if (marker.Id != edit.ItemId)
                         throw new InvalidDataException("Exit marker identity changed.");
                     RequireField(edit, marker.Offset + MarkerPositionOffset, marker.PositionMs);

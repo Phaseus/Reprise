@@ -11,6 +11,7 @@ public sealed record BankPatchReport(string BankPath, string? OutputPath, uint B
     long FileSize, int ChangedBytes, string SourceSha256, string ExpectedSha256,
     IReadOnlyList<BankEdit> Edits, IReadOnlyList<string> Warnings)
 {
+    public long? SingleFileReturnFrame { get; init; }
     public bool DryRun => OutputPath == null;
 }
 
@@ -106,7 +107,8 @@ public static class SoundBankWriter
 
                 report = new BankPatchReport(bank.Path, output, bank.BankId!.Value, bank.Version!.Value,
                     request.SourceId, request.IntroId, audio.Path, preview.Sequence?.SplitSample, request.RepeatFullSong,
-                    source.Length, check.Changed, check.Original, check.Expected, edits, warnings);
+                    source.Length, check.Changed, check.Original, check.Expected, edits, warnings)
+                { SingleFileReturnFrame = request.IntroId == null ? customSplit : null };
             }
             cancellationToken.ThrowIfCancellationRequested();
             if (temporary != null)

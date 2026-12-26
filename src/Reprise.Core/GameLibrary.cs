@@ -38,6 +38,8 @@ public sealed record IntroPair(uint IntroId, uint ThemeId, string? Name = null);
 public sealed record LibraryTrack(uint Id, string Title, string? AudioPath, string? BankPath,
     double? DurationMs, uint? IntroId, double? IntroMs, bool CanPackage, string? Issue, string? SetName = null)
 {
+    public bool CanCreateIntro { get; init; }
+    public bool HasAutomation { get; init; }
     public string Label => $"WEM {Id}";
     public string Duration => DurationMs is double ms && ms is >= 0 and < 86400000
         ? $"{(int)(ms / 60000)}:{(int)(ms / 1000) % 60:00}" : "—";
@@ -88,7 +90,9 @@ public sealed record GameLibrary(IReadOnlyList<LibraryTrack> Tracks, IReadOnlyLi
                         }
                     }
                     Add(group.Key, path, route.SourceDurationMs, intro, introMs,
-                        hash == OmegaStrikersPackage.OriginalSha256 && group.Count() == 1);
+                        hash == OmegaStrikersPackage.OriginalSha256 && group.Count() == 1,
+                        hash == OmegaStrikersPackage.OriginalSha256 && IntroPlaylist.Supports(bank, group.Key),
+                        music.Tracks.Any(t => t.Id == route.TrackId && t.Automations.Count != 0));
                 }
             }
         }
@@ -98,7 +102,7 @@ public sealed record GameLibrary(IReadOnlyList<LibraryTrack> Tracks, IReadOnlyLi
                 Add(id, null, null, null, null, false);
         return new(tracks.OrderBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase).ToList(), warnings);
 
-        void Add(uint id, string? bank, double? duration, uint? intro, double? introMs, bool package)
+        void Add(uint id, string? bank, double? duration, uint? intro, double? introMs, bool package, bool canCreateIntro = false, bool hasAutomation = false)
         {
             string title = profile?.Titles.GetValueOrDefault(id) ?? $"Track {id}";
             string? audio = null, issue = null;
@@ -112,9 +116,9 @@ public sealed record GameLibrary(IReadOnlyList<LibraryTrack> Tracks, IReadOnlyLi
                     issue = "More than one audio file matches this ID. Choose a narrower game folder.";
             }
             else
-                issue = "No original audio found. You can still preview a replacement.";
+                issue = $"Missing original audio: {id}.wem. Add it under {folder} and rescan game audio.";
             var setName = intro.HasValue ? profile?.Pairs?.FirstOrDefault(p => p.ThemeId == id)?.Name : null;
-            tracks.Add(new(id, title, audio, bank, duration, intro, introMs, package, issue, setName));
+            tracks.Add(new(id, title, audio, bank, duration, intro, introMs, package, issue, setName) { CanCreateIntro = canCreateIntro, HasAutomation = hasAutomation });
         }
     }
 

@@ -18,8 +18,13 @@ public sealed record SeekParameters(bool RelativeToDuration, float Value, float 
 
 public sealed record MusicTrack(uint Id, uint ParentId, byte Type, int LookAheadMs)
 {
-    internal uint AutomationCount { get; init; }
+    public IReadOnlyList<ClipAutomation> Automations { get; init; } = [];
 }
+
+/// <summary>v145 clip-local automation. Point times are seconds, unlike segment times in milliseconds.</summary>
+public sealed record ClipAutomation(uint ClipIndex, uint Type, IReadOnlyList<AutomationPoint> Points);
+public sealed record AutomationPoint(float Seconds, float Value, uint Interpolation, long Offset);
+
 public sealed record MusicMeter(double GridPeriodMs, double GridOffsetMs, float TempoBpm,
     byte BeatsPerBar, byte BeatValue, byte Flags);
 public sealed record CurvePoint(float From, float To, uint Interpolation);
@@ -49,6 +54,7 @@ public sealed record TransitionRule(long Offset, IReadOnlyList<uint> SourceIds, 
     Fade FadeOut, uint SyncType, uint SourceCueFilter, bool PlayPostExit, Fade FadeIn, uint DestinationCueFilter,
     uint JumpToId, ushort JumpType, ushort EntryType, bool PlayPreEntry, bool MatchCueName)
 {
+    internal long PreEntryOffset { get; init; }
     public string? SyncName => SyncType switch { 0 => "Immediate", 7 => "ExitMarker", _ => null };
 }
 

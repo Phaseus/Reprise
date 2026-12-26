@@ -25,7 +25,7 @@ internal static class ConversionPcm
     }
 
     internal static async Task<string> WritePartAsync(Stream pcm, string work, ReplacementMetadata format,
-        PartPreview part, CancellationToken token)
+        PartPreview part, CancellationToken token, AudioFades fades = default)
     {
         int stride = format.Channels * sizeof(short);
         long frames = part.EndSampleExclusive - part.StartSample;
@@ -56,7 +56,9 @@ internal static class ConversionPcm
             while (remaining > 0)
             {
                 int count = (int)Math.Min(remaining, buffer.Length);
+                long position = pcm.Position / stride;
                 await pcm.ReadExactlyAsync(buffer.AsMemory(0, count), token);
+                fades.Apply(buffer.AsSpan(0, count), position, format.SampleCount, format.SampleRateHz, format.Channels);
                 await wave.WriteAsync(buffer.AsMemory(0, count), token);
                 remaining -= count;
             }

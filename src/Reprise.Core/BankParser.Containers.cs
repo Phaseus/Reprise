@@ -16,7 +16,7 @@ internal sealed partial class BankParser
             var destinations = ReadIds(body, body.UInt32(), "transition destination");
             rules.Add(new(offset, sources, destinations, ReadFade(body), body.UInt32(), body.UInt32(),
                 body.Flag(), ReadFade(body), body.UInt32(), body.UInt32(), body.UInt16(), body.UInt16(),
-                body.Flag(), body.Flag()));
+                body.Flag(), body.Flag()) { PreEntryOffset = Position - 2 });
             if (body.Flag())
                 throw new UnsupportedMusicLayout("Dedicated transition segments are unsupported.");
         }

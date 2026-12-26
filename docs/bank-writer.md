@@ -65,7 +65,9 @@ success. Reports may contain personal paths.
   per target, an isolated segment with a single track, source and clip,
   two ordered marker candidates and a valid timing proposal. It rejects
   shared references, embedded targets, prefetch, unknown codec plug-ins
-  and clip automation. Reference checks are local to this bank.
+  and clip automation in bank-only operations. The single-file conversion
+  path can flatten [verified clip envelopes](omega-strikers.md#clip-automation-in-the-14-additional-single-song-playlists)
+  with fixed-width float32 edits. Reference checks are local to this bank.
 - Pairs additionally require the [validated two-item sequence](replacement-simulation.md#repeating-the-full-song-across-two-segments)
   with the original loop counts and transition rule. Use the original as
   input again to switch modes.

@@ -201,6 +201,7 @@ public partial class MainWindow : Window
         Place.IsChecked = false;
     }
 
+    private void CreateIntro(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Model.CreateIntro();
     private void NewRegion(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Model.AddRegion();
     private void DeleteRegion(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Model.DeleteRegion();
     private void Audition(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -209,6 +210,18 @@ public partial class MainWindow : Window
         if (!Model.Playing) Model.TogglePlay();
     }
     private void Cancel(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Model.Cancel();
+    private async void Reconcile(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        try
+        {
+            if (Model.Playing) Model.TogglePlay();
+            var dialog = new ReconcileDialog(Model.OriginalBank, Model.ExportDirectory, Model.MusicTitle);
+            if (await dialog.ShowDialog<string?>(this) is { } output)
+                Model.Status = $"Verified combined package   ·   {output}";
+        }
+        catch (Exception ex) { Model.Status = ex.Message; }
+    }
+
     private async void Export(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (!Model.CanExport) return;

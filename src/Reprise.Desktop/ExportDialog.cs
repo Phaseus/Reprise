@@ -8,7 +8,7 @@ namespace Reprise.Desktop;
 
 internal sealed class ExportDialog : Window
 {
-    public ExportDialog(string directory, string suggestion)
+    public ExportDialog(string directory, string suggestion, bool combined = false)
     {
         Title = "Export mod";
         Width = 510;
@@ -26,7 +26,7 @@ internal sealed class ExportDialog : Window
             {
                 new TextBlock { Text = "Mod name", FontSize = 18, FontWeight = FontWeight.SemiBold },
                 name,
-                new TextBlock { Text = $"Save the package and conversion folder in {directory}",
+                new TextBlock { Text = combined ? $"Save one combined Pak in {directory}" : $"Save the package and conversion folder in {directory}",
                     Classes = { "hint" }, TextWrapping = TextWrapping.Wrap },
                 error,
                 new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
