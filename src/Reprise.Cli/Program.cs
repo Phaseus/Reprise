@@ -2,18 +2,41 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Reprise.Core;
 
-const string usage = "Usage: Reprise.Cli inspect <file-or-directory> [--music] [--json]";
+const string usage = """
+    Usage: Reprise.Cli inspect <bank-or-directory> [--music] [--media] [--media-root <directory>] [--json]
+           Reprise.Cli wem <file-or-directory> [--json]
+    """;
 if (args is ["--help"] or ["-h"])
 {
     Console.WriteLine(usage);
     return 0;
 }
-if (args is not ["inspect", _, ..] || args.Skip(2).Any(a => a is not ("--json" or "--music")) ||
-    args.Skip(2).Distinct().Count() != args.Length - 2 ||
-    string.IsNullOrWhiteSpace(args[1]) || args[1].StartsWith("--", StringComparison.Ordinal))
+if (args is not ["inspect" or "wem", _, ..] || !IsPath(args[1]))
 {
     Console.Error.WriteLine(usage);
     return 2;
+}
+
+bool wem = args[0] == "wem";
+var flags = new HashSet<string>();
+string? mediaRoot = null;
+for (int i = 2; i < args.Length; i++)
+{
+    string flag = args[i];
+    if (!flags.Add(flag) || (flag != "--json" && (wem || flag is not ("--music" or "--media" or "--media-root"))))
+    {
+        Console.Error.WriteLine(usage);
+        return 2;
+    }
+    if (flag == "--media-root")
+    {
+        if (++i >= args.Length || !IsPath(args[i]))
+        {
+            Console.Error.WriteLine(usage);
+            return 2;
+        }
+        mediaRoot = args[i];
+    }
 }
 
 using var cancellation = new CancellationTokenSource();
@@ -27,25 +50,25 @@ var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
 {
     Converters = { new JsonStringEnumConverter<Severity>() }
 };
-using var output = args.Contains("--json")
+using var output = flags.Contains("--json")
     ? new Utf8JsonWriter(Console.OpenStandardOutput(), new JsonWriterOptions { Indented = true })
     : null;
 int exitCode = 0;
 try
 {
     output?.WriteStartArray();
-    await foreach (var report in SoundBankInspector.InspectAsync(args[1], cancellation.Token, args.Contains("--music")))
+    if (wem)
     {
-        if (output != null)
-        {
-            JsonSerializer.Serialize(output, report, options);
-            await output.FlushAsync();
-        }
-        else
-            PrintReport(report);
-
-        if (report.HasErrors)
-            exitCode = 1;
+        await foreach (var report in WemInspector.InspectAsync(args[1], cancellation.Token))
+            await WriteReport(report, PrintWem, report.HasErrors);
+    }
+    else
+    {
+        var banks = flags.Contains("--media") || mediaRoot != null
+            ? MediaInspector.InspectAsync(args[1], mediaRoot, cancellation.Token)
+            : SoundBankInspector.InspectAsync(args[1], cancellation.Token, flags.Contains("--music"));
+        await foreach (var report in banks)
+            await WriteReport(report, PrintReport, report.HasErrors);
     }
 }
 catch (OperationCanceledException)
@@ -64,6 +87,41 @@ finally
 }
 return exitCode;
 
+static bool IsPath(string path) => !string.IsNullOrWhiteSpace(path) && !path.StartsWith("--", StringComparison.Ordinal);
+
+async Task WriteReport<T>(T report, Action<T> print, bool hasErrors)
+{
+    if (output != null)
+    {
+        JsonSerializer.Serialize(output, report, options);
+        await output.FlushAsync();
+    }
+    else
+        print(report);
+    if (hasErrors)
+        exitCode = 1;
+}
+
+static void PrintWem(WemReport report)
+{
+    Console.WriteLine(report.Path);
+    if (report.Metadata is { } metadata)
+    {
+        Console.WriteLine($"  {metadata.Codec}  {metadata.Channels} ch  {metadata.SampleRateHz} Hz  " +
+            $"{metadata.SampleCount} frames  {metadata.DurationMs:0.######} ms");
+        if (metadata.Loop is { } loop)
+            Console.WriteLine($"  Sample loop [{loop.StartSample}, {loop.EndSampleExclusive})");
+    }
+    if (report.Diagnostic is { } issue)
+        PrintDiagnostic(issue);
+}
+
+static void PrintDiagnostic(Diagnostic issue)
+{
+    string location = issue.Offset is long offset ? $" {issue.Chunk} @0x{offset:X}" : "";
+    Console.WriteLine($"  {issue.Severity}{location}: {issue.Message}");
+}
+
 static void PrintReport(BankReport report)
 {
     Console.WriteLine(report.Path);
@@ -75,16 +133,13 @@ static void PrintReport(BankReport report)
         Console.WriteLine($"  Media {media.MediaId}  DATA+{media.DataOffset}  {media.Size} bytes  " +
             $"file offset {media.FileOffset?.ToString() ?? "unresolved"}");
     if (report.Music is { } music)
-        PrintMusic(music);
+        PrintMusic(music, report.MediaAnalysis);
     else
         PrintInventory(report);
     foreach (var name in report.BankNames)
         Console.WriteLine($"  STID bank {name.BankId}  {JsonSerializer.Serialize(name.Name)}");
     foreach (var issue in report.Diagnostics)
-    {
-        string location = issue.Offset is long offset ? $" {issue.Chunk} @0x{offset:X}" : "";
-        Console.WriteLine($"  {issue.Severity}{location}: {issue.Message}");
-    }
+        PrintDiagnostic(issue);
 }
 
 static void PrintInventory(BankReport report)
@@ -99,9 +154,13 @@ static void PrintInventory(BankReport report)
             $"start {clip.PlayAtMs} ms  trims {clip.BeginTrimMs}, {clip.EndTrimMs} ms  source duration {clip.SourceDurationMs} ms");
 }
 
-static void PrintMusic(MusicHierarchy music)
+static void PrintMusic(MusicHierarchy music, MediaAnalysis? media)
 {
     static string Ms(double? time) => time is null ? "unknown" : $"{time:0.######} ms";
+    var lookups = media?.Lookups.ToDictionary(item => (item.SourceId, item.StreamType));
+    if (media != null)
+        Console.WriteLine($"  WEM search {media.Root}  Files {media.DiscoveredFiles}  " +
+            $"Matched routes {media.MatchedRoutes}  Unresolved routes {media.UnresolvedRoutes}");
     Console.WriteLine($"  Events {music.Events.Count}  Music nodes {music.Nodes.Count}  " +
         $"Tracks {music.Tracks.Count}  Candidate Play routes {music.Routes.Count}");
     foreach (var item in music.Events)
@@ -113,8 +172,9 @@ static void PrintMusic(MusicHierarchy music)
             : $"  bank {action.BankId}";
         Console.WriteLine($"  {action.Kind} {action.Id} -> {action.TargetId}{detail}");
     }
-    foreach (var route in music.Routes)
+    for (int i = 0; i < music.Routes.Count; i++)
     {
+        var route = music.Routes[i];
         Console.Write($"  Event {route.EventId} -> Play {route.ActionId}");
         foreach (var step in route.Steps)
             Console.Write(step.SwitchKey is uint key ? $" -> switch {step.ContainerId} key {key}"
@@ -122,6 +182,23 @@ static void PrintMusic(MusicHierarchy music)
         Console.WriteLine($" -> segment {route.SegmentId} -> track {route.TrackId} -> source {route.SourceId}");
         Console.WriteLine($"    Source {Ms(route.SourceDurationMs)}  clip window {Ms(route.ClipStartMs)} to {Ms(route.ClipEndMs)}" +
             $"  segment {Ms(route.SegmentDurationMs)}  cue span {Ms(route.CueSpanMs)}");
+        if (media != null)
+        {
+            var result = media.Comparisons[i];
+            var lookup = lookups![(route.SourceId, result.StreamType)];
+            Console.Write($"    WEM {result.Status}");
+            if (lookup.Selected is { Metadata: { } audio } selected)
+            {
+                Console.Write($"  {audio.Codec}  {audio.Channels} ch  {audio.SampleRateHz} Hz  " +
+                    $"{audio.SampleCount} frames  {Ms(audio.DurationMs)}  delta {Ms(result.DurationDeltaMs)}  " +
+                    $"{selected.Path} @0x{selected.Offset:X}");
+                if (result.SizeMatches == false) Console.Write("  size mismatch");
+                if (result.CodecMatches == false) Console.Write("  codec mismatch");
+            }
+            else if (result.Status == MediaStatus.Ambiguous)
+                Console.Write($"  files {lookup.Files.Count}  embedded {lookup.EmbeddedOffsets.Count}");
+            Console.WriteLine();
+        }
     }
     foreach (var node in music.Nodes)
     {

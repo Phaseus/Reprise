@@ -82,7 +82,39 @@ local ID catalogs and share metadata separately from game audio. Keep each
 catalog scoped by game, build, language and ID kind. Preserve the source of
 each label and surface conflicting mappings when importing. Keep community
 data out of the generic parser and check redistribution rights before sharing
-third-party catalogs. Phase 1 has no database, importer or network dependency.
+third-party catalogs. The inspector has no database, importer or network dependency.
+
+## Phase 3 offline baseline
+
+The read-only [media inspector](media-inspection.md) finds 2,223 numeric WEM
+files in the extraction. All have the supported Wwise Vorbis format layout.
+Codec, channels, sample rate, frame count and loop bounds agree with
+vgmstream-cli r2168-73-gcd98dc33 in metadata-only mode for all 2,223 files.
+One four-channel file outside the music routes has a forward sample loop
+from frame 81,552 to exclusive end 1,819,200. None of the 15 matched music
+files has a reported sample loop.
+
+Of 45 Play routes, 15 have unique local files matching the ID, codec,
+in-memory byte size and clip source duration. All 15 are stereo. Fourteen
+use 48,000 Hz and one uses 44,100 Hz. The maximum absolute duration
+difference is below 0.000001 ms. The other 30 routes have no eligible file
+in this extraction. No unrelated WEM has the same byte size as any of those
+sources. This leaves their storage and runtime availability unresolved.
+
+For the local control, use the unmodified bank and WEMs, retain their SHA-256
+hashes and record route IDs, clip timing, candidate cues and file metadata.
+For each matched file, independently run vgmstream-cli twice with
+`-i -p -w` to ignore loops and stream one pass with a WAVE header. Count
+the emitted PCM payload bytes and divide by frame alignment, discarding
+the stream. Verify channels and sample rate as well as frame count. Both
+passes agreed with Reprise on each source, totaling 68,975,391 frames per
+pass across the 15 files. The mixed sample rates require per-file duration
+conversion. No decoded audio was retained. The per-source JSON baseline
+is local test output and stays out of Git.
+
+This control measures file decoding. It does not exercise Wwise scheduling,
+the game, audio output latency or interactive transitions. Source 477004663
+is a useful first runtime test because its file, segment and cue span differ.
 
 ## Interpretation and next test
 

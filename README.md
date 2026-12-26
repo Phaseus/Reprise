@@ -2,8 +2,8 @@
 A Wwise audio bank manager for video game modding.
 
 Reprise is an independent, open-source project aimed at making music replacement
-accessible while preserving looping and interactive playback. Phase 2 adds
-music hierarchy and timing analysis to the **read-only SoundBank inspector**.
+accessible while preserving looping and interactive playback. Phase 3 adds
+WEM discovery and metadata comparison to the **read-only SoundBank inspector**.
 It does not play, convert, modify or export audio. The Avalonia desktop
 interface is planned.
 
@@ -43,7 +43,7 @@ dotnet run --project src/Reprise.Cli -- inspect "path/to/extracted" --music --js
 dotnet run --project src/Reprise.Cli -- inspect "path/to/extracted" --json
 ```
 
-A single file can have any extension. A directory search includes nested
+The bank inspector accepts a single file of any extension. A directory search includes nested
 `.bnk` files, ignores case and skips reparse points. Press Ctrl+C to cancel.
 The inspector opens files for reading and writes reports to standard output.
 If saving a report, use a new destination outside the source directory.
@@ -79,9 +79,35 @@ duration and candidate cue span independently. See the
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Inspection finished, possibly with warnings |
-| 1 | At least one error, unsupported bank, or no banks found |
+| 1 | At least one error, unsupported file layout, or no files of the requested kind found |
 | 2 | Invalid arguments |
 | 130 | Cancelled |
+
+## Find matching WEM audio
+
+`--media` includes the music analysis and compares each Play route with
+available audio. For a directory, Reprise searches that directory recursively
+for both banks and WEMs. For a single bank, it searches the containing
+directory and its descendants. Use `--media-root` when audio is elsewhere,
+such as a sibling Media folder. This option also enables media analysis.
+
+```powershell
+dotnet run --project src/Reprise.Cli -- inspect "path/to/extracted" --media
+dotnet run --project src/Reprise.Cli -- inspect "path/to/Event/mus.bnk" --media-root "path/to/Media" --json
+dotnet run --project src/Reprise.Cli -- wem "path/to/Media/477004663.wem"
+dotnet run --project src/Reprise.Cli -- wem "path/to/Media" --json
+```
+
+`wem` reads one file or a directory of WEMs independently. It reports codec,
+channels, sample rate, sample count, duration and any supported sample loop.
+Wwise Vorbis with the observed 66-byte format layout and classic PCM16 are
+supported. In media mode the inspector reads only candidates needed by routes.
+
+Check `mediaAnalysis.comparisons` in JSON or the status under each route in
+text output. Missing, ambiguous, unsupported bank comparisons and mismatches
+are findings and can return exit code 0. Invalid selected files produce errors.
+Review [media matching and format limits](docs/media-inspection.md) before
+interpreting a match. Keep reports private if they include local paths.
 
 ## Compatibility and project layout
 

@@ -43,6 +43,8 @@ public sealed class BankReport(string path)
     public List<BankName> BankNames { get; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public MusicHierarchy? Music { get; internal set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MediaAnalysis? MediaAnalysis { get; internal set; }
     public List<Diagnostic> Diagnostics { get; } = [];
     public bool HasErrors => Diagnostics.Any(d => d.Severity == Severity.Error);
 }

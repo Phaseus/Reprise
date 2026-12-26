@@ -69,7 +69,9 @@ Stream types 0, 1 and 2 indicate data, prefetch streaming and streaming in
 the reference definitions. A source ID alone cannot prove where a game
 obtains its bytes. A clip referring to a nonzero source absent from its own
 track generates a warning. Absence of a corresponding DIDX entry alone does
-not establish missing media. No external files are opened to resolve IDs.
+not establish missing media. Bank and music inspection alone opens no
+external media. The optional [media scan](media-inspection.md) resolves
+eligible candidates separately.
 
 The next `u32` counts 44-byte clips. Each has a sub-track index, source ID
 and event ID (three `u32` fields), then play position, begin trim, end trim

@@ -56,14 +56,14 @@ internal static class Fixture
     });
 
     public static byte[] Track(uint clipSource = 57, double duration = 1200.25,
-        uint plugin = 0x00040001, byte streamType = 2) => Item(11, 123, Bytes(w =>
+        uint plugin = 0x00040001, byte streamType = 2, uint memorySize = 0) => Item(11, 123, Bytes(w =>
     {
         w.Write((byte)0); // flags
         w.Write(1u); // source count
         w.Write(plugin);
         w.Write(streamType);
         w.Write(57u);
-        w.Write(0u);
+        w.Write(memorySize);
         w.Write((byte)0);
         w.Write(1u); // clip count
         w.Write(0u); // sub-track

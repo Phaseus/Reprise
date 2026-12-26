@@ -66,9 +66,10 @@ internal static class MusicFixture
         }
     }
 
-    internal static byte[] FullTrack(uint parent = 50, uint automationIndex = 0) => Item(11, 123, Bytes(w =>
+    internal static byte[] FullTrack(uint parent = 50, uint automationIndex = 0, byte streamType = 2,
+        uint memorySize = 0) => Item(11, 123, Bytes(w =>
     {
-        w.Write(Track()[9..]); // reuse the Phase 1 track payload after its ID
+        w.Write(Track(streamType: streamType, memorySize: memorySize)[9..]); // payload after its ID
         w.Write(1u); // one automation
         w.Write(automationIndex);
         w.Write(0u);
