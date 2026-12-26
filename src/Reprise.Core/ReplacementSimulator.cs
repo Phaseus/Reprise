@@ -96,7 +96,7 @@ public static class ReplacementSimulator
         return new(route, node, clip, match.Status, lookup.Selected?.Metadata, shared);
     }
 
-    private static SimulationReport Preview(BankReport bank, uint sourceId, uint? introId, ReplacementReport audio)
+    internal static SimulationReport Preview(BankReport bank, uint sourceId, uint? introId, ReplacementReport audio)
     {
         var metadata = audio.Metadata!;
         var main = Resolve(bank, sourceId);

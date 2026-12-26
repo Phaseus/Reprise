@@ -9,6 +9,8 @@ const string usage = """
            Reprise.Cli audio <file-or-directory> [--json]
            Reprise.Cli simulate <bank-or-directory> <source-id> <audio-file-or-directory>
                                [--intro <source-id>] [--media-root <directory>] [--json]
+           Reprise.Cli patch <bank> <source-id> <audio-file> (--dry-run | --output <new.bnk>)
+                            [--intro <source-id> [--loop-full]] [--media-root <directory>] [--json]
     """;
 if (args is ["--help"] or ["-h"])
 {
@@ -16,8 +18,8 @@ if (args is ["--help"] or ["-h"])
     return 0;
 }
 uint sourceId = 0;
-if (args is not ["inspect" or "wem" or "audio" or "simulate", _, ..] || !IsPath(args[1]) ||
-    (args[0] == "simulate" && (args.Length < 4 || !IsId(args[2], out sourceId) || !IsPath(args[3]))))
+if (args is not ["inspect" or "wem" or "audio" or "simulate" or "patch", _, ..] || !IsPath(args[1]) ||
+    (args[0] is "simulate" or "patch" && (args.Length < 4 || !IsId(args[2], out sourceId) || !IsPath(args[3]))))
 {
     Console.Error.WriteLine(usage);
     return 2;
@@ -27,15 +29,17 @@ string command = args[0];
 uint? introId = null;
 var flags = new HashSet<string>();
 string? mediaRoot = null;
-for (int i = command == "simulate" ? 4 : 2; i < args.Length; i++)
+string? destination = null;
+for (int i = command is "simulate" or "patch" ? 4 : 2; i < args.Length; i++)
 {
     string flag = args[i];
     bool allowed = flag switch
     {
         "--json" => true,
         "--music" or "--media" => command == "inspect",
-        "--media-root" => command is "inspect" or "simulate",
-        "--intro" => command == "simulate",
+        "--media-root" => command is "inspect" or "simulate" or "patch",
+        "--intro" => command is "simulate" or "patch",
+        "--output" or "--dry-run" or "--loop-full" => command == "patch",
         _ => false
     };
     if (!flags.Add(flag) || !allowed)
@@ -52,15 +56,25 @@ for (int i = command == "simulate" ? 4 : 2; i < args.Length; i++)
         }
         introId = id;
     }
-    if (flag == "--media-root")
+    if (flag is "--media-root" or "--output")
     {
         if (++i >= args.Length || !IsPath(args[i]))
         {
             Console.Error.WriteLine(usage);
             return 2;
         }
-        mediaRoot = args[i];
+        if (flag == "--output")
+            destination = args[i];
+        else
+            mediaRoot = args[i];
     }
+}
+
+if (command == "patch" && (flags.Contains("--dry-run") == (destination != null) ||
+    (flags.Contains("--loop-full") && introId == null)))
+{
+    Console.Error.WriteLine(usage);
+    return 2;
 }
 
 using var cancellation = new CancellationTokenSource();
@@ -81,7 +95,14 @@ int exitCode = 0;
 try
 {
     output?.WriteStartArray();
-    if (command == "audio")
+    if (command == "patch")
+    {
+        var request = new BankPatchRequest(args[1], sourceId, args[3], destination, introId,
+            flags.Contains("--loop-full"), mediaRoot);
+        var report = await SoundBankWriter.PatchAsync(request, cancellation.Token);
+        await WriteReport(report, PrintPatch, false);
+    }
+    else if (command == "audio")
     {
         await foreach (var report in ReplacementAudioInspector.InspectAsync(args[1], cancellation.Token))
             await WriteReport(report, PrintAudio, report.HasErrors);
@@ -108,12 +129,14 @@ try
 }
 catch (OperationCanceledException)
 {
-    Console.Error.WriteLine("Inspection cancelled.");
+    Console.Error.WriteLine("Operation cancelled.");
     exitCode = 130;
 }
-catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
 {
-    Console.Error.WriteLine($"Cannot inspect {args[1]}: {ex.Message}");
+    if (command == "patch" && output != null)
+        JsonSerializer.Serialize(output, new { hasErrors = true, error = ex.Message }, options);
+    Console.Error.WriteLine($"Cannot {command} {args[1]}: {ex.Message}");
     exitCode = 1;
 }
 finally
@@ -125,6 +148,24 @@ return exitCode;
 static bool IsPath(string path) => !string.IsNullOrWhiteSpace(path) && !path.StartsWith("--", StringComparison.Ordinal);
 static bool IsId(string value, out uint id) =>
     uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id != 0;
+
+static void PrintPatch(BankPatchReport report)
+{
+    Console.WriteLine(report.DryRun ? "Dry run. No file written." : $"Verified bank copy: {report.OutputPath}");
+    Console.WriteLine($"  Input {report.BankPath}  ID {report.BankId}  v{report.Version}");
+    Console.WriteLine($"  Source {report.SourceId}  timing reference {report.ReplacementPath}");
+    if (report.IntroId is uint intro)
+        Console.WriteLine($"  Intro {intro}  split frame {report.SplitSample}  " +
+            (report.RepeatFullSong ? "Repeat full song" : "Repeat map theme only (original)"));
+    foreach (var change in report.Edits)
+        Console.WriteLine($"  @{change.Offset}  {change.Field}  object {change.ObjectId}" +
+            (change.ItemId == null ? "" : $"  item {change.ItemId}") + $"  {change.Before:R} -> {change.After:R}");
+    Console.WriteLine($"  {report.Edits.Count} fields  {report.ChangedBytes} changed bytes  {report.FileSize} total bytes");
+    Console.WriteLine($"  Original SHA-256 {report.SourceSha256}");
+    Console.WriteLine($"  Expected SHA-256 {report.ExpectedSha256}");
+    foreach (string warning in report.Warnings)
+        Console.WriteLine($"  Note: {warning}");
+}
 
 static void PrintAudio(ReplacementReport report)
 {
@@ -156,6 +197,7 @@ static void PrintSimulation(SimulationReport report)
         Console.WriteLine("  Stored order    Intro -> Theme -> Theme ...");
         Console.WriteLine("  Proposed order  Intro -> Theme -> Intro -> Theme ...");
         Console.WriteLine("  Repeat the sequence, playing each item once per pass.");
+        Console.WriteLine("  Use patch --dry-run to preview the original loop, or add --loop-full for this proposal.");
     }
     foreach (var warning in report.Warnings)
         Console.WriteLine($"  Note: {warning}");

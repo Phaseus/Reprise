@@ -1,6 +1,6 @@
 # Omega Strikers — SoundBank evidence
 
-**Static inspection only.** The extracted music bank stores clip lengths, segment lengths and markers separately. These values can differ for the same piece of music. The cause of the reported cutoffs and silence remains unverified. No game, audio playback or modification test ran.
+**Offline findings only.** The extracted music bank stores clip lengths, segment lengths and markers separately. These values can differ for the same piece of music. Phase 5 verifies timing edits in separate copies. The cause of the reported cutoffs and silence remains unverified. In-game playback has not been tested.
 
 ## Scope and method
 
@@ -152,8 +152,8 @@ supplied stereo files at 44.1 kHz the original boundary maps to input frame
 | Ogg Vorbis | 8,588,288 | 181,312.426 | 17,087.574 |
 
 Equal frame counts do not prove that two files have identical sound.
-These values assume no resampling or encoder drift. No source audio,
-playlist field or cue has been changed. Confirm the original theme asset
+These values assume no resampling or encoder drift. The simulation itself
+changes no files. Confirm the original theme asset
 and record the intro-to-theme and first repeat boundaries in an unmodified
 session before a separate test with generated copies. Verify that the game
 does not switch away, issue another Seek or restart the event at either
@@ -162,6 +162,32 @@ over multiple cycles.
 
 The [planned per-song setting](game-specific-settings.md#per-song-loop-behavior)
 keeps the original theme-only loop available for songs with a distinct intro.
+
+## Phase 5 Round One copies
+
+The [experimental writer](bank-writer.md) used the 44.1 kHz WAV as a
+timing reference. The split at frame 592,410 leaves 7,968,102 frames
+for the theme. Its clip source duration (7429), segment duration (7559)
+and final marker position (7588) all change from 198,400 ms to
+180,682.5850340136 ms. The intro timing stays unchanged. Neither target
+track has clip automation.
+
+| Copy | Group / intro / theme loops | Fields changed | Bytes changed | SHA-256 prefix |
+| --- | --- | ---: | ---: | --- |
+| Repeat theme only | 1 / 1 / 0 | 3 | 21 | `d065b43b3e61` |
+| Repeat full song | 0 / 1 / 1 | 5 | 23 | `698b1d8a428b` |
+
+The second copy also changes the group loop at 8017 from 1 to 0 and the
+theme loop at 8077 from 0 to 1. The intro loop at 8047 stays 1. Both
+20,681-byte copies match the dry-run hashes and retain 45 resolved routes.
+An independent wwiser XML comparison checked 7,411 fields with offsets
+per bank. Only the listed values changed. These offsets describe this
+specific extraction. Reprise derives the positions from each input bank.
+
+The original theme WEM is still missing from the numeric lookup. These
+copies leave all media and the BKHD hash unchanged. Whether the game accepts
+the bank, follows the proposed loop and plays through the split seamlessly
+remains unknown.
 
 ## Interpretation and next test
 

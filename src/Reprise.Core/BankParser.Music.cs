@@ -103,7 +103,7 @@ internal sealed partial class BankParser
             throw new UnsupportedMusicLayout($"Unsupported track type {trackType}.");
         int lookAhead = body.Int32();
         RequireEnd(body);
-        music.Tracks.Add(new(id, parent, trackType, lookAhead));
+        music.Tracks.Add(new(id, parent, trackType, lookAhead) { AutomationCount = automations });
     }
 
     private MusicNode ReadNode(Region body, uint id, byte type, long offset)

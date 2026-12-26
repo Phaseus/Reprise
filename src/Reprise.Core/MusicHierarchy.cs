@@ -16,7 +16,10 @@ public sealed record MusicAction(uint Id, ushort Opcode, string Kind, uint Targe
 public sealed record SeekParameters(bool RelativeToDuration, float Value, float Minimum, float Maximum,
     bool SnapToMarker, long ValueOffset);
 
-public sealed record MusicTrack(uint Id, uint ParentId, byte Type, int LookAheadMs);
+public sealed record MusicTrack(uint Id, uint ParentId, byte Type, int LookAheadMs)
+{
+    internal uint AutomationCount { get; init; }
+}
 public sealed record MusicMeter(double GridPeriodMs, double GridOffsetMs, float TempoBpm,
     byte BeatsPerBar, byte BeatValue, byte Flags);
 public sealed record CurvePoint(float From, float To, uint Interpolation);

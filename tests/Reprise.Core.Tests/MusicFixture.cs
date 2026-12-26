@@ -139,11 +139,12 @@ internal static class MusicFixture
         w.Write(transitionObject);
     }
 
-    internal static byte[] Pair(short themeLoop = 0, bool seamless = true)
+    internal static byte[] Pair(short themeLoop = 0, bool seamless = true, byte streamType = 2,
+        bool repeatedPlay = false)
     {
         byte[] LeafTrack(uint id, uint parent, uint source, double duration) => Item(11, id, Bytes(w =>
         {
-            w.Write(Track(source, duration, sourceId: source, beginTrim: 0)[9..]);
+            w.Write(Track(source, duration, streamType: streamType, sourceId: source, beginTrim: 0)[9..]);
             w.Write(0u);
             NodeBase(w, parent);
             w.Write(new byte[5]);
@@ -168,7 +169,8 @@ internal static class MusicFixture
             Entry(50, 401, 1);
             Entry(51, 402, themeLoop);
         }));
-        return [.. Header(), .. Objects(Event(20), Action(), Switch(), sequence,
+        var start = repeatedPlay ? Event(20, 20) : Event(20);
+        return [.. Header(), .. Objects(start, Action(), Switch(), sequence,
             Segment(100.125, 100.125, entry: 0), LeafTrack(123, 50, 57, 100.125),
             Segment(500, 500, id: 51, track: 124, entry: 0), LeafTrack(124, 51, 58, 500))];
     }

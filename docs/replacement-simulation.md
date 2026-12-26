@@ -1,8 +1,10 @@
 # Replacement timing simulation
 
-Phase 4 is read-only. Reprise inspects audio metadata and models possible
-timing changes. It never splits an audio file on disk, encodes a WEM,
-patches a SoundBank, changes a game installation or starts playback.
+The Phase 4 commands `audio` and `simulate` are read-only. They inspect
+audio metadata and model possible timing changes. The paired simulation
+shows a full-song loop proposal. The separate [Phase 5 writer](bank-writer.md)
+preserves the original playlist by default. Use `patch --dry-run` with the
+same inputs to see its exact edits, adding `--loop-full` for that proposal.
 
 ## Commands
 

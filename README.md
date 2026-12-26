@@ -2,10 +2,10 @@
 A Wwise audio bank manager for video game modding.
 
 Reprise is an independent, open-source project aimed at making music replacement
-accessible while preserving looping and interactive playback. Phase 4 adds
-replacement audio analysis and timing simulation to the **read-only SoundBank inspector**.
-It does not play, convert, modify or export audio. The Avalonia desktop
-interface is planned.
+accessible while preserving looping and interactive playback. Phase 5 adds an
+**experimental SoundBank writer** alongside the read-only inspection and
+simulation commands. It creates separate copies for offline timing tests.
+Audio conversion, playback, deployment and the Avalonia interface are planned.
 
 ## Build and test
 
@@ -125,7 +125,25 @@ The last example models Round One. It divides one song at the original
 intro duration and previews repeating the entire two-part sequence. The
 first source ID is the map theme. The `--intro` value identifies its opening.
 Read the [timing assumptions and supported layouts](docs/replacement-simulation.md)
-before interpreting predicted cutoff or silence. Reprise writes no changes.
+before interpreting predicted cutoff or silence. Simulation writes no changes.
+
+## Create a timing-only bank copy
+
+Use one bank and one audio file. Start with `--dry-run` to see the exact
+edits. For a supported intro/theme pair, `patch` preserves the original
+theme-only loop by default. Add `--loop-full` to request the full-song loop
+shown by `simulate --intro`.
+
+```powershell
+dotnet run --project src/Reprise.Cli -- patch "path/to/mus.bnk" 423360369 "path/to/song.wav" --intro 128186285 --media-root "path/to/extracted" --dry-run
+dotnet run --project src/Reprise.Cli -- patch "path/to/mus.bnk" 423360369 "path/to/song.wav" --intro 128186285 --media-root "path/to/extracted" --loop-full --output "path/to/TestOutput/full-song.bnk" --json
+```
+
+Select a new filename in an existing test folder. The writer verifies
+the bytes and reparses the copy before publishing it. **Keep these banks
+out of the game installation.** They contain timing edits only. WEM audio,
+media byte sizes and the BKHD hash field remain unchanged. See the
+[writer guide](docs/bank-writer.md) for supported layouts and verification.
 
 ## Planned desktop settings
 
@@ -141,7 +159,7 @@ In-game playback, timing behavior and compatibility with other builds remain
 unverified. See the [format notes](docs/soundbank-inspection.md) and
 [Omega Strikers investigation](docs/omega-strikers.md).
 
-- `src/Reprise.Core` contains the parser, report models and file discovery.
+- `src/Reprise.Core` contains inspection, timing simulation and bank writing.
 - `src/Reprise.Cli` formats text and JSON reports.
 - `tests/Reprise.Core.Tests` contains xUnit tests and synthetic fixtures.
 
