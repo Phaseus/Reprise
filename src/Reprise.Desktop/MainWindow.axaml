@@ -1,0 +1,166 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="using:Reprise.Desktop" xmlns:c="using:Reprise.Core"
+        x:Class="Reprise.Desktop.MainWindow" x:DataType="d:Workspace"
+        Width="1220" Height="804" MinWidth="1020" MinHeight="690"
+        Title="Reprise" WindowStartupLocation="CenterScreen" DragDrop.AllowDrop="True">
+  <Grid RowDefinitions="72,*,42">
+    <Border Background="#181921" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="24,0">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="11" VerticalAlignment="Center">
+          <PathIcon Width="31" Height="32" Foreground="#B499FF" Data="M1 14L5 10V23L1 27Z M8 7L12 3V26L8 30Z M15 4L19 0V23L15 27Z M22 10L26 6V21L22 25Z M29 12L33 8V16L29 20Z"/>
+          <TextBlock Text="Reprise" FontSize="23" FontWeight="Bold" LetterSpacing="-0.65"/>
+        </StackPanel>
+        <Border Grid.Column="1" Background="#353641" Width="1" Height="26" Margin="26,0"/>
+        <ComboBox Grid.Column="2" x:Name="GamePicker" ItemsSource="{Binding Games}" PlaceholderText="Select game" Width="202" VerticalAlignment="Center" IsEnabled="{Binding !Exporting}">
+          <ComboBox.ItemTemplate><DataTemplate x:DataType="d:GameSettings">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <PathIcon Foreground="#B69AFF" Data="M5 5H19Q21 5 22 10L24 18Q22 22 18 18L16 16H8L6 18Q2 22 0 18L2 10Q3 5 5 5Z M6 8V10H4V12H6V14H8V12H10V10H8V8Z M16 10H18V12H16Z M19 8H21V10H19Z"/>
+              <TextBlock Text="{Binding Name}" MaxWidth="130" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+          </DataTemplate></ComboBox.ItemTemplate>
+        </ComboBox>
+        <Button Grid.Column="4" Click="Import" IsEnabled="{Binding !Exporting}">
+          <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="M11 3H13V11H21V13H13V21H11V13H3V11H11Z" Width="13" Height="13"/><TextBlock Text="Import audio"/></StackPanel>
+        </Button>
+        <Border Grid.Column="5" Margin="10,0,14,0" ToolTip.Tip="{Binding ExportHint}">
+          <Button Classes="primary" Click="Export" IsEnabled="{Binding CanExport}">
+            <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="M11 16V6L7 10L5 8L12 1L19 8L17 10L13 6V16Z M3 14H5V20H19V14H21V22H3Z"/><TextBlock Text="Export mod"/></StackPanel>
+          </Button>
+        </Border>
+        <Button Grid.Column="6" Click="Settings" Classes="flat" ToolTip.Tip="Game settings" IsEnabled="{Binding !Exporting}" AutomationProperties.Name="Game settings">
+          <PathIcon Data="{StaticResource SettingsIcon}" Width="20" Height="20"/>
+        </Button>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" ColumnDefinitions="298,*">
+      <Border Background="#16171F" BorderThickness="0,0,1,0" BorderBrush="{StaticResource Line}">
+        <Grid RowDefinitions="Auto,Auto,*,Auto">
+          <Grid ColumnDefinitions="*,Auto" Margin="22,23,21,15">
+            <TextBlock Text="Music library" FontSize="17" FontWeight="SemiBold"/>
+            <Border Grid.Column="1" CornerRadius="6" Padding="8,3" Background="#292A36"><TextBlock Text="{Binding Count}" FontSize="12" Foreground="#C6C6D5"/></Border>
+          </Grid>
+          <TextBox Grid.Row="1" Margin="17,0,17,14" Watermark="Search by title or ID" Text="{Binding Query, Mode=TwoWay}" Height="38">
+            <TextBox.InnerLeftContent><PathIcon Width="15" Height="15" Margin="12,0,0,0" Foreground="#9192A5" Data="M10 2A8 8 0 1 0 15 16L21 22L22.5 20.5L16.5 14.5A8 8 0 0 0 10 2 M10 4A6 6 0 1 1 9.99 4Z"/></TextBox.InnerLeftContent>
+          </TextBox>
+          <ListBox x:Name="Library" Grid.Row="2" Margin="10,0" Background="Transparent" BorderThickness="0" Padding="0"
+                   ItemsSource="{Binding Filtered}" IsEnabled="{Binding !Exporting}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.Styles>
+              <Style Selector="ListBoxItem"><Setter Property="Padding" Value="11,10"/><Setter Property="Margin" Value="0,1"/><Setter Property="CornerRadius" Value="9"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Cursor" Value="Hand"/></Style>
+              <Style Selector="ListBoxItem:selected /template/ ContentPresenter"><Setter Property="Background" Value="#342C4C"/></Style>
+              <Style Selector="ListBoxItem:selected TextBlock.name"><Setter Property="Foreground" Value="#D1BCFF"/></Style>
+              <Style Selector="ListBoxItem:selected PathIcon"><Setter Property="Foreground" Value="#BE9FFF"/></Style>
+            </ListBox.Styles>
+            <ListBox.ItemTemplate><DataTemplate x:DataType="c:LibraryTrack">
+              <Grid ColumnDefinitions="26,*,Auto" ToolTip.Tip="{Binding Title}" Height="38">
+                <PathIcon HorizontalAlignment="Left" Foreground="#86899F" Data="M9 4L21 1V16A4 3.5 0 1 1 19 13V6L11 8V19A4 3.5 0 1 1 9 16Z"/>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4" Margin="0,0,7,0">
+                  <TextBlock Classes="name" Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontSize="13" FontWeight="Medium"/>
+                  <TextBlock Text="{Binding Label}" Foreground="#989AAF" FontSize="11"/>
+                </StackPanel>
+                <TextBlock Grid.Column="2" Classes="hint" Text="{Binding Duration}"/>
+              </Grid>
+            </DataTemplate></ListBox.ItemTemplate>
+          </ListBox>
+          <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="12,10">
+            <Grid ColumnDefinitions="*,Auto">
+              <Button Classes="flat" Click="AddGame" IsEnabled="{Binding !Exporting}"><StackPanel Orientation="Horizontal" Spacing="11"><PathIcon Data="{StaticResource Folder}"/><TextBlock Text="Add game"/></StackPanel></Button>
+              <Button Grid.Column="1" Click="Refresh" Classes="flat" ToolTip.Tip="Rescan game audio" AutomationProperties.Name="Rescan game audio" IsEnabled="{Binding !IsWorking}">
+                <PathIcon Data="M21 3V10H14L17 7A7 7 0 1 0 19 14H21A9 9 0 1 1 18.5 5.5Z"/>
+              </Button>
+            </Grid>
+          </Border>
+        </Grid>
+      </Border>
+      <StackPanel Grid.Column="1" IsVisible="{Binding !ShowEditor}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
+        <d:CoverArt Width="146" Height="146" Margin="0,0,0,10"/>
+        <TextBlock Text="Your sound, on repeat" FontSize="31" FontWeight="Bold" LetterSpacing="-0.8" HorizontalAlignment="Center"/>
+        <TextBlock Text="Choose an extracted game folder to browse music by title,&#10;or drop an audio file here to try the loop editor." TextAlignment="Center" Foreground="#AEB0C5" LineHeight="23"/>
+        <Button Content="Add your game" Click="AddGame" Classes="primary" Margin="0,10" Padding="24,12" HorizontalAlignment="Center"/>
+      </StackPanel>
+      <ScrollViewer Grid.Column="1" IsVisible="{Binding ShowEditor}" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <Grid x:Name="Editor" Margin="30,20,30,16" RowDefinitions="Auto,*,Auto" RowSpacing="18" IsEnabled="{Binding !Exporting}">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <d:CoverArt x:Name="Art" Width="102" Height="102"/>
+            <StackPanel Grid.Column="1" Margin="20,0" VerticalAlignment="Center" Spacing="8">
+              <TextBlock Text="{Binding Detail}" FontSize="11" LetterSpacing="1" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding Title}" FontSize="27" FontWeight="Bold" LetterSpacing="-0.55" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"/>
+              <TextBlock Text="{Binding FileLabel}" Classes="hint" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ActivePath}"/>
+            </StackPanel>
+            <Border Grid.Column="2" Padding="4" CornerRadius="10" Background="#1C1E29" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <Button Content="Original" Classes="flat" Classes.active="{Binding !Replacement}" IsEnabled="{Binding HasTrack}" Click="Original"/>
+                <Button Content="Replacement" Classes="flat" Classes.active="{Binding Replacement}" IsEnabled="{Binding HasReplacement}" Click="ReplacementSource"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+          <Border Grid.Row="1" Classes="panel" Padding="17,15,17,14">
+            <Grid RowDefinitions="Auto,*,Auto">
+              <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" IsVisible="{Binding ShowPair}" Margin="0,0,0,10">
+                <Button Classes="flat" Classes.active="{Binding InIntro}" Content="{Binding IntroCaption}" Click="PartIntro" ToolTip.Tip="Jump to intro"/>
+                <TextBlock Grid.Column="1" Text="→" Margin="7,0" Foreground="{StaticResource Subtle}"/>
+                <Button Grid.Column="2" Classes="flat" Classes.active="{Binding !InIntro}" Content="{Binding ThemeCaption}" Click="PartTheme" ToolTip.Tip="Jump to map theme"/>
+                <Button Grid.Column="4" Content="Hear transition" Click="Transition" Padding="10,6" ToolTip.Tip="Play from three seconds before the handoff"/>
+                <Button Grid.Column="5" Content="Hear repeat" Click="HearRepeat" Margin="7,0,0,0" Padding="10,6" ToolTip.Tip="Play the last three seconds of the selected loop"/>
+              </Grid>
+              <Grid Grid.Row="1" Margin="0,0,0,12">
+              <d:Waveform x:Name="Timeline" MinHeight="100" Focusable="True" AutomationProperties.Name="Waveform. Left and right arrows seek."/>
+              <TextBlock IsVisible="{Binding !HasAudio}" Text="Drop a replacement file here" HorizontalAlignment="Center" Foreground="{StaticResource Subtle}"/>
+              </Grid>
+              <Grid Grid.Row="2" ColumnDefinitions="*,Auto,*" IsEnabled="{Binding HasAudio}" Margin="6,0">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Elapsed}" FontSize="15" FontWeight="SemiBold"/><TextBlock Classes="hint" Text="/"/><TextBlock Text="{Binding Duration}" Classes="hint"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="11">
+                  <Button Click="Previous" Classes="flat" ToolTip.Tip="Previous track" AutomationProperties.Name="Previous track"><PathIcon Data="M4 3H7V21H4Z M20 3L8 12L20 21Z"/></Button>
+                  <Button Click="PlayPause" Classes="primary" CornerRadius="25" Width="46" Height="46" Padding="0" ToolTip.Tip="Play or pause (Space)" AutomationProperties.Name="Play or pause">
+                    <Grid><PathIcon Data="{StaticResource Play}" IsVisible="{Binding !Playing}" Margin="3,0,0,0"/><PathIcon Data="{StaticResource Pause}" IsVisible="{Binding Playing}"/></Grid>
+                  </Button>
+                  <Button Click="Next" Classes="flat" ToolTip.Tip="Next track" AutomationProperties.Name="Next track"><PathIcon Data="M17 3H20V21H17Z M4 3L16 12L4 21Z"/></Button>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                  <PathIcon Foreground="#B4B6C9" Data="M2 9H6L12 4V20L6 15H2Z M15 8Q20 12 15 16L14 14Q17 12 14 10Z M18 5Q26 12 18 19L17 17Q23 12 17 7Z"/>
+                  <Slider Width="96" Minimum="0" Maximum="100" Value="{Binding Volume, Mode=TwoWay}" AutomationProperties.Name="Player volume"/>
+                </StackPanel>
+              </Grid>
+            </Grid>
+          </Border>
+          <Border Grid.Row="2" Classes="panel" Padding="20,14">
+            <StackPanel Spacing="11">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="10"><PathIcon Data="{StaticResource Loop}" Foreground="{StaticResource Accent}" Width="19" Height="19"/>
+                  <TextBlock FontSize="17" FontWeight="SemiBold" Text="Loop editor"/></StackPanel>
+                <Button Grid.Column="1" IsVisible="{Binding CanOpenSet}" Click="OpenSet" Classes="flat active" Margin="14,0" Content="Set editor"/>
+                <Button Grid.Column="1" IsVisible="{Binding InSet}" Click="CloseSet" Classes="flat" Margin="14,0" Content="Exit set"/>
+                <ComboBox Grid.Column="2" x:Name="Regions" Width="137" ToolTip.Tip="Select a region to preview" IsEnabled="{Binding HasAudio}"/>
+                <Button Grid.Column="3" Classes="flat" Click="NewRegion" Margin="9,0,0,0" Foreground="{StaticResource Accent}" Content="+  Add loop" IsEnabled="{Binding HasAudio}"/>
+              </Grid>
+              <Grid IsVisible="{Binding ShowPair}" ColumnDefinitions="*,Auto">
+                <TextBlock Text="After the map theme" FontSize="13" Foreground="#C5C6D7"/>
+                <ComboBox Grid.Column="1" x:Name="PairChoice" Width="218"><ComboBoxItem>Repeat map theme only</ComboBoxItem><ComboBoxItem>Repeat full song</ComboBoxItem></ComboBox>
+              </Grid>
+              <Grid ColumnDefinitions="*,*,1.1*,Auto,Auto" ColumnSpacing="12" IsEnabled="{Binding HasAudio}">
+                <StackPanel Spacing="7"><TextBlock Classes="label" Text="A   START" Foreground="#B9A1FF"/><TextBox x:Name="Start" KeyDown="TimeKey" LostFocus="CommitTime" AutomationProperties.Name="Start time"/></StackPanel>
+                <StackPanel Grid.Column="1" Spacing="7"><TextBlock Classes="label" Text="B   END" Foreground="#64E7DC"/><TextBox x:Name="End" KeyDown="TimeKey" LostFocus="CommitTime" AutomationProperties.Name="End time"/></StackPanel>
+                <StackPanel Grid.Column="2" Spacing="7"><TextBlock Classes="label" Text="REPEAT"/>
+                  <ComboBox x:Name="Modes" HorizontalAlignment="Stretch" AutomationProperties.Name="Repeat mode"><ComboBoxItem>Off</ComboBoxItem><ComboBoxItem>Continuous</ComboBoxItem><ComboBoxItem>Repeat once</ComboBoxItem></ComboBox>
+                </StackPanel>
+                <Button Grid.Column="3" Click="Audition" VerticalAlignment="Bottom" Content="Play from A" Height="36"/>
+                <Button Grid.Column="4" Classes="flat" Click="DeleteRegion" VerticalAlignment="Bottom" IsVisible="{Binding IsCustom}" ToolTip.Tip="Remove this preview loop" AutomationProperties.Name="Remove loop"><PathIcon Data="M3 4H9V2H15V4H21V6H3Z M5 8H19L18 22H6Z M9 10V19H11V10Z M13 10V19H15V10Z"/></Button>
+              </Grid>
+              <TextBlock Text="{Binding RegionInfo}" Classes="hint" Foreground="{StaticResource Subtle}"/>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </ScrollViewer>
+    </Grid>
+    <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Background="#191A23" Padding="21,0">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <Ellipse Width="7" Height="7" Fill="#6AE1CB" Margin="0,0,11,0"/>
+        <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Status}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}"/>
+        <Button Grid.Column="2" Classes="flat" Content="Cancel" IsVisible="{Binding IsWorking}" Click="Cancel" Padding="10,4"/>
+      </Grid>
+    </Border>
+    <ProgressBar Grid.Row="2" VerticalAlignment="Top" Height="2" IsIndeterminate="True" IsVisible="{Binding IsWorking}"/>
+  </Grid>
+</Window>

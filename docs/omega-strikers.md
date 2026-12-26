@@ -1,6 +1,9 @@
 # Omega Strikers — SoundBank evidence
 
-**Offline findings only.** The extracted music bank stores clip lengths, segment lengths and markers separately. These values can differ for the same piece of music. Phase 7 verifies both packaged variants offline. The cause of the reported cutoffs and silence remains unverified. In-game listening results are pending.
+**Round One passed a manual full-song loop test in practice mode.** Both
+packaged variants passed offline checks. The bank stores clip lengths,
+segment lengths and markers separately. Their individual contributions
+to reported cutoffs and silence remain unresolved.
 
 ## Scope and method
 
@@ -250,7 +253,20 @@ differ between the payload banks. The two WEMs are identical across variants.
 
 These checks establish archive integrity and the intended paths. They do
 not establish mount priority, acceptance of the changed bank, game-issued
-Seek behavior or audible loop quality. Record the manual results separately.
+Seek behavior or audible loop quality.
+
+## Phase 7 practice match
+
+The tester reported that the replacement intro played in an Omega Strikers
+practice match. They let the theme play through its first pass and heard
+the opening return. This matches **Intro → Map Theme → Intro** and supports
+the full-song playlist proposal for Round One.
+
+This listening test establishes the audible return point for one repeat.
+It does not measure frame accuracy, drift over multiple repeats or the
+effect of each individual bank edit. The next comparison is the theme-only
+package in the same practice setup. Its first repeat should skip the intro
+while keeping both encoded WEMs identical.
 
 ## Interpretation and next test
 

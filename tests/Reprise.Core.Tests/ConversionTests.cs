@@ -185,6 +185,7 @@ public sealed class ConversionTests : IDisposable
         string parent = root.CreateSubdirectory("Extracted").FullName;
         await Assert.ThrowsAsync<IOException>(() => ConvertSet(request with { OutputDirectory = Path.Combine(parent, "set") }));
         Assert.Empty(Directory.GetFileSystemEntries(parent));
+        await Assert.ThrowsAsync<IOException>(() => ConvertSet(request with { OutputDirectory = Path.Combine(root.FullName, "Paks") }));
         Assert.Null(tools.Decoded);
         await Assert.ThrowsAsync<FileNotFoundException>(() => ReplacementConverter.ConvertAsync(
             request with { FfmpegPath = Path.Combine(root.FullName, "missing.exe") }));

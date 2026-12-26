@@ -2,10 +2,10 @@
 A Wwise audio bank manager for video game modding.
 
 Reprise is an independent, open-source project aimed at making music replacement
-accessible while preserving looping and interactive playback. Phase 7 adds
-**experimental Omega Strikers mod packaging**. Reprise can create a new
-bank copy, matching Vorbis WEMs and an isolated Windows Pak. Playback,
-deployment and the Avalonia interface are planned.
+accessible while preserving looping and interactive playback. Phase 8 adds
+**Reprise Desktop** for Windows x64. Browse tracks by title or ID, audition
+replacement audio, edit preview loops and export an isolated Omega Strikers
+test package. Installation remains manual.
 
 ## Build and test
 
@@ -17,6 +17,7 @@ The initial restore needs access to NuGet for xUnit and the test runner.
 dotnet --version
 dotnet build Reprise.slnx
 dotnet test Reprise.slnx
+dotnet run --project src/Reprise.Desktop
 ```
 
 If the shell still selects an older SDK and a local SDK exists in `.dotnet`,
@@ -27,11 +28,31 @@ $env:DOTNET_ROOT = (Resolve-Path .\.dotnet).Path
 $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
 ```
 
-Core and CLI use only .NET libraries. The `convert` command additionally runs
-local FFmpeg and WwiseConsole executables. Builds and synthetic tests need
-neither tool nor game assets. This development build
-requires .NET. A self-contained portable release and clean-machine verification
-are future work.
+Core and CLI use only .NET libraries. Desktop uses Avalonia and NAudio.
+Conversion runs local FFmpeg and WwiseConsole executables. WEM playback
+can require vgmstream-cli. Builds and synthetic tests need no game assets
+or external audio tools.
+
+## Use the desktop editor
+
+Select **Add game**, enter the extracted audio folder and optionally select
+a [game profile](docs/game-specific-settings.md). Search by title or WEM ID.
+Select either part of a configured song and click **Set editor** to hear
+both together. Drop one complete MP3, Ogg Vorbis or WAV file to replace
+the pair. Use **Hear transition** and **Hear repeat** to audition boundaries.
+
+Drag **A** and **B** or enter times to create custom preview regions. Select
+**Game loop** to return to exportable timing. See the
+[desktop guide](docs/desktop.md) for tool paths, output and limitations.
+
+For a self-contained Windows build run the following from the repository root.
+
+```powershell
+dotnet publish src/Reprise.Desktop -c Release -r win-x64 --self-contained true -o artifacts/Reprise
+```
+
+Keep the publish folder together. External tools remain separate.
+Clean-machine testing and release licensing review are pending.
 
 ## Inspect a file or directory
 
@@ -161,7 +182,7 @@ dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/round-one/mu
 
 Reprise checks the generated WEMs and updates the bank copy using measured
 frame counts and applicable media byte sizes. **Use these files offline.**
-In-game loading and playback remain unverified. See the
+Use the packaging command below for an in-game test. See the
 [conversion guide](docs/audio-conversion.md) for requirements and limits.
 
 ## Package a test mod
@@ -178,22 +199,24 @@ Reprise checks the generated bank against the original and verifies all
 archive entries before publishing. It never installs the mod. See the
 [packaging guide and manual listening test](docs/mod-packaging.md).
 
-## Planned desktop settings
+## Desktop roadmap
 
-The [game-specific settings plan](docs/game-specific-settings.md) covers
-per-song loop choices for configured games, including whether Round One
-repeats just the map theme or the entire song.
+The [desktop roadmap](docs/desktop.md#planned-mod-manager) includes
+project persistence, additional playlist layouts and a lightweight mod
+manager for installation, backup, restoration and removal.
 
 ## Compatibility and project layout
 
 Only **little-endian generator version 145** has a supported layout. Reprise
 identified both available Omega Strikers banks and their object inventories.
-In-game playback, timing behavior and compatibility with other builds remain
-unverified. See the [format notes](docs/soundbank-inspection.md) and
-[Omega Strikers investigation](docs/omega-strikers.md).
+In a [Round One practice match](docs/omega-strikers.md#phase-7-practice-match),
+the tester heard the replacement intro, theme and return to the intro.
+The theme-only variant, other songs and other builds still need in-game
+testing. See the [format notes](docs/soundbank-inspection.md).
 
 - `src/Reprise.Core` handles inspection, simulation, conversion, bank writing and packaging.
 - `src/Reprise.Cli` formats text and JSON reports.
+- `src/Reprise.Desktop` contains the Avalonia interface, view model and Windows audio output.
 - `tests/Reprise.Core.Tests` contains xUnit tests and synthetic fixtures.
 
 Keep proprietary assets, generated inventories and reference tools outside Git.

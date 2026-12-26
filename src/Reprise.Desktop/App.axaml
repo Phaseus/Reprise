@@ -1,0 +1,38 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Reprise.Desktop.App" RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <Color x:Key="SystemAccentColor">#9C83FC</Color>
+    <SolidColorBrush x:Key="Subtle">#9B9DAF</SolidColorBrush>
+    <SolidColorBrush x:Key="Accent">#B59BFF</SolidColorBrush>
+    <SolidColorBrush x:Key="Line">#2B2D39</SolidColorBrush>
+    <StreamGeometry x:Key="SettingsIcon">M19.14 12.94a7 7 0 0 0 0-1.88l2.03-1.58-2-3.46-2.39.96a7 7 0 0 0-1.62-.94L14.8 3h-5.6l-.36 3.04a7 7 0 0 0-1.62.94l-2.39-.96-2 3.46 2.03 1.58a7 7 0 0 0 0 1.88l-2.03 1.58 2 3.46 2.39-.96a7 7 0 0 0 1.62.94L9.2 21h5.6l.36-3.04a7 7 0 0 0 1.62-.94l2.39.96 2-3.46z M12 8a4 4 0 1 0 .01 0z</StreamGeometry>
+    <StreamGeometry x:Key="Play">M5,2 L21,12 5,22 Z</StreamGeometry>
+    <StreamGeometry x:Key="Pause">M5,3 H10 V21 H5 Z M14,3 H19 V21 H14 Z</StreamGeometry>
+    <StreamGeometry x:Key="Loop">M17 1L22 6 17 11V7H6A2 2 0 0 0 4 9V12H2V9A4 4 0 0 1 6 5H17Z M7 23L2 18 7 13V17H18A2 2 0 0 0 20 15V12H22V15A4 4 0 0 1 18 19H7Z</StreamGeometry>
+    <StreamGeometry x:Key="Folder">M1 4H9L11 6H23V20H1Z M3 6V18H21V8H10L8 6Z</StreamGeometry>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme/>
+    <Style Selector="Window">
+      <Setter Property="Background" Value="#111219"/><Setter Property="Foreground" Value="#F2F2F9"/>
+      <Setter Property="FontFamily" Value="avares://Avalonia.Fonts.Inter/Assets#Inter"/>
+    </Style>
+    <Style Selector="TextBlock"><Setter Property="VerticalAlignment" Value="Center"/></Style>
+    <Style Selector="TextBlock.hint"><Setter Property="Foreground" Value="{StaticResource Subtle}"/><Setter Property="FontSize" Value="12"/></Style>
+    <Style Selector="TextBlock.label"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="10.5"/><Setter Property="LetterSpacing" Value="1.45"/><Setter Property="Foreground" Value="{StaticResource Subtle}"/></Style>
+    <Style Selector="Button">
+      <Setter Property="CornerRadius" Value="8"/><Setter Property="Padding" Value="14,9"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="FontSize" Value="13"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Background" Value="#242631"/><Setter Property="BorderBrush" Value="#383A48"/>
+    </Style>
+    <Style Selector="Button.primary"><Setter Property="Background" Value="#AF91FF"/><Setter Property="Foreground" Value="#171123"/><Setter Property="BorderThickness" Value="0"/></Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#C8B5FF"/><Setter Property="Foreground" Value="#171123"/></Style>
+    <Style Selector="Button.flat"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="9"/><Setter Property="Foreground" Value="#C4C5D5"/></Style>
+    <Style Selector="Button.active"><Setter Property="Background" Value="#39304F"/><Setter Property="Foreground" Value="#CCB9FF"/></Style>
+    <Style Selector="PathIcon"><Setter Property="Width" Value="16"/><Setter Property="Height" Value="16"/></Style>
+    <Style Selector="TextBox"><Setter Property="CornerRadius" Value="7"/><Setter Property="Background" Value="#11121B"/><Setter Property="BorderBrush" Value="#353644"/><Setter Property="FontSize" Value="13"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+    <Style Selector="ComboBox"><Setter Property="CornerRadius" Value="7"/><Setter Property="Background" Value="#20212C"/><Setter Property="BorderBrush" Value="#353644"/><Setter Property="FontSize" Value="13"/><Setter Property="MinHeight" Value="36"/></Style>
+    <Style Selector="Border.panel"><Setter Property="Background" Value="#191A24"/><Setter Property="CornerRadius" Value="14"/><Setter Property="BorderThickness" Value="1"/><Setter Property="BorderBrush" Value="{StaticResource Line}"/></Style>
+  </Application.Styles>
+</Application>

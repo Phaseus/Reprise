@@ -113,5 +113,5 @@ The hypothesis is that moving repetition to the parent makes the next pass
 begin at frame zero. This would replay the opening audio inside the music
 playlist. No game event or loading screen is explicitly restarted.
 
-See the [Round One case study](omega-strikers.md#phase-4-round-one) for
-the evidence and pending in-game test.
+See the [Round One case study](omega-strikers.md#phase-4-round-one) and
+the [manual practice-match result](omega-strikers.md#phase-7-practice-match).

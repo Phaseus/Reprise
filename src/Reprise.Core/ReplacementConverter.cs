@@ -35,6 +35,9 @@ public static class ReplacementConverter
         if (folder.Contains(':') || folder.Length == 0 || folder.EndsWith('.') || folder.EndsWith(' '))
             throw new ArgumentException("Choose a new output directory.");
         SoundBankWriter.CheckNewDestination(output);
+        for (var parent = new DirectoryInfo(output); parent != null; parent = parent.Parent)
+            if (parent.Name.Equals("Paks", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Choose a conversion folder outside the game's Paks directory.");
         await using var source = new FileStream(bankPath, FileMode.Open, FileAccess.Read, FileShare.Read,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         using var audioLock = new FileStream(audioPath, FileMode.Open, FileAccess.Read, FileShare.Read);

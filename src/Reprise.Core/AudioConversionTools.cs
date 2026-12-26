@@ -39,7 +39,7 @@ internal sealed class AudioConversionTools(string ffmpeg, string wwiseConsole) :
             "--source-file", manifest, "--output", output], token);
     }
 
-    private static async Task RunAsync(string tool, string directory, string[] arguments, CancellationToken token)
+    internal static async Task RunAsync(string tool, string directory, string[] arguments, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(Path.GetFullPath(tool))

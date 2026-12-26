@@ -9,7 +9,7 @@ public sealed record PackageReport(string OutputPath, string Sha256, long Size, 
 /// <summary>Offline Omega Strikers Windows overlay for the verified mus.bnk revision.</summary>
 public static class OmegaStrikersPackage
 {
-    private const string OriginalSha256 = "E9B18FC6D15173AFEF6859190C460BCF95C6C75C1A6E4E7097C6C20CEE101A01";
+    internal const string OriginalSha256 = "E9B18FC6D15173AFEF6859190C460BCF95C6C75C1A6E4E7097C6C20CEE101A01";
     private const string Mount = "../../../OmegaStrikers/Content/WwiseAudio/";
 
     public static Task<PackageReport> CreateAsync(string conversionDirectory, string originalBank,
