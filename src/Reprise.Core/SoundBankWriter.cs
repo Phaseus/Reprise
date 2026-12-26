@@ -56,9 +56,9 @@ public static class SoundBankWriter
 
     internal static async Task<BankPatchReport> WriteAsync(BankPatchRequest request, FileStream source,
         BankReport bank, ReplacementReport audio, string? output, IReadOnlyDictionary<uint, uint>? encodedSizes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, long? customSplit = null)
     {
-        var preview = ReplacementSimulator.Preview(bank, request.SourceId, request.IntroId, audio);
+        var preview = ReplacementSimulator.Preview(bank, request.SourceId, request.IntroId, audio, customSplit);
         var edits = BankPatchPlan.Create(bank, preview, request.RepeatFullSong, encodedSizes);
         var warnings = bank.Diagnostics.Select(d => d.Message).Concat(preview.Warnings).ToList();
         warnings.Add(encodedSizes == null

@@ -15,6 +15,10 @@ Use the original unmodified bank as the reference for every variant.
 The generated bank already determines the loop mode. To switch it,
 run `convert` again with the desired options and a fresh directory.
 
+Desktop custom export supplies the conversion report to verify the requested
+split, total frames, rate, IDs and repeat mode against the generated files.
+Standalone CLI packaging still checks the original intro split.
+
 The text or JSON report includes the expected intro and main durations in
 milliseconds, repeat choice, archive size, effective entry paths and
 SHA-256 hashes. For a single source, playlist behavior stays unchanged.

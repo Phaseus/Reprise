@@ -23,6 +23,85 @@ public sealed class PreviewTests : IDisposable
         return Enumerable.Range(0, count / 2).Select(i => BitConverter.ToInt16(buffer, 2 * i)).ToArray();
     }
 
+    [Theory]
+    [InlineData(true, 150, 150, 200)]
+    [InlineData(false, 150, 100, 150)]
+    [InlineData(true, -1, 0, 200)]
+    [InlineData(true, 200, 199, 200)]
+    [InlineData(false, 100, 100, 101)]
+    [InlineData(false, 301, 100, 300)]
+    public void MovingOnePointPreservesTheOtherAndKeepsAnAudibleFrame(bool start, int target, int a, int b)
+    {
+        var preset = new LoopRegion("Game loop", 100, 200, RepeatMode.Continuous);
+        var moved = preset.MovePoint(start, target, 300);
+        Assert.Equal((a, b), (moved.Start, moved.End));
+        Assert.Equal((100, 200), (preset.Start, preset.End));
+    }
+
+    [Fact]
+    public void GameFoldersIsolateExportsAndOnlyReadConfigPresets()
+    {
+        string path = root.FullName;
+        string config = Directory.CreateDirectory(GameFolders.Config(path, "Sample")).FullName;
+        Assert.Equal(Path.Combine(path, "Config", "Sample"), config);
+        Assert.Equal(Path.Combine(path, "Output", "Sample"), GameFolders.Output(path, "", "Sample"));
+        Assert.Equal(Path.Combine(path, "Other"), GameFolders.Output(path, path, "Other"));
+        Assert.Throws<InvalidDataException>(() => GameFolders.Config(path, ".."));
+        Assert.Throws<InvalidDataException>(() => GameFolders.Output(path, "", "../escape"));
+        Assert.Throws<IOException>(() => GameFolders.Output(path, Path.Combine(path, "Paks"), "Sample"));
+        string legacy = Directory.CreateDirectory(Path.Combine(path, "Profiles")).FullName;
+        const string json = """{"schemaVersion":1,"game":"Sample","titles":{"1":"Title"}}""";
+        File.WriteAllText(Path.Combine(config, "preset.json"), json);
+        string community = Path.Combine(path, "Config", "community.json");
+        File.WriteAllText(community, json);
+        File.WriteAllText(Path.Combine(legacy, "preset.json"), json);
+        File.WriteAllText(Path.Combine(legacy, "other.json"), json);
+        string nested = Path.Combine(path, "src", "Reprise.Desktop", "bin", "Release", "net10.0", "win-x64");
+        Assert.Equal(nested, GameFolders.ApplicationRoot(nested));
+        File.WriteAllText(Path.Combine(path, "Reprise.slnx"), "");
+        string appRoot = GameFolders.ApplicationRoot(nested);
+        Assert.Equal(path, appRoot);
+        var presets = SetupDiscovery.Presets(appRoot);
+        Assert.Empty(presets.Errors);
+        Assert.Equal([community, Path.Combine(config, "preset.json")],
+            presets.Profiles.Select(p => p.Path));
+    }
+
+    [Fact]
+    public void DiscoveryFiltersProfilesAndRetainsCustomCatalogsForSameGame()
+    {
+        string path = root.FullName;
+        Assert.Empty(SetupDiscovery.Profiles(Path.Combine(path, "absent")).Profiles);
+        foreach (var file in new[] { "second.JSON", "first.json" })
+            File.WriteAllText(Path.Combine(path, file), """{"schemaVersion":1,"game":"Sample","titles":{"1":"Title"}}""");
+        File.WriteAllText(Path.Combine(path, "broken.json"), "{");
+        File.WriteAllText(Path.Combine(path, "invalid.json"), """{"schemaVersion":1,"game":"","titles":{}}""");
+        File.WriteAllText(Path.Combine(path, "ignored.txt"), "not a profile");
+        var result = SetupDiscovery.Profiles(path);
+        Assert.Equal(2, result.Errors.Count);
+        Assert.Equal(2, result.Profiles.Count);
+        Assert.EndsWith("first.json", result.Profiles[0].Path);
+        Assert.All(result.Profiles, p => Assert.Equal("Sample", p.Game));
+    }
+
+    [Fact]
+    public void DiscoveryUsesExplicitSearchOrderAndLatestAuthoringVersion()
+    {
+        string path = root.FullName;
+        string ffmpeg = Path.Combine(path, "ffmpeg.exe");
+        File.WriteAllText(ffmpeg, "never execute");
+        foreach (string version in new[] { "2024.1.9", "2024.1.10" })
+        {
+            string bin = Path.Combine(path, "Wwise " + version, "Authoring", "x64", "Release", "bin");
+            Directory.CreateDirectory(bin);
+            File.WriteAllText(Path.Combine(bin, "WwiseConsole.exe"), "");
+        }
+        var result = SetupDiscovery.FindTools([".", path], [path]);
+        Assert.Equal(ffmpeg, result.Ffmpeg);
+        Assert.Null(result.Vgmstream);
+        Assert.Contains("2024.1.10", result.Console);
+    }
+
     [Fact]
     public void LoopUsesExclusiveEndWithinAndBetweenBuffers()
     {

@@ -26,7 +26,7 @@ dotnet run --project src/Reprise.Cli -- @pair @tools --output "path/to/TestOutpu
 dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/full-song/mus.bnk" --media
 ```
 
-- Supply the whole song for a pair. Both settings split at the original
+- Supply the whole song for a pair. Both CLI settings split at the original
   intro duration. Default playback order is Intro → Theme → Theme. With
   `--loop-full` the requested order is Intro → Theme → Intro → Theme.
   Playlist counts control the intended repeat. The WEM audio is the same.
@@ -62,6 +62,11 @@ dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/full-song/mu
    forward pass. The split rounds the intro duration in milliseconds times
    output Hz divided by 1000 to the nearest frame, ties up. Both parts
    must be nonempty. Single replacements use [0, end).
+   For desktop custom loops, scale source frames A and B to the output rate
+   with nearest-frame rounding, ties up. B at EOF uses the measured tail.
+   Encode [0, A) and [A, B), omitting the rest. For A = 0, split at half
+   the exported frame count rounded down and repeat the whole playlist.
+   Both media must still contain at least one frame.
 5. Run WwiseConsole `create-new-project` and `convert-external-source`
    with the Windows platform and **Vorbis Quality High** preset in a
    temporary directory. Require `Windows/<source-id>.wem` for every part.

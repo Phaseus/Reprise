@@ -12,7 +12,7 @@ public sealed class ConversionTests : IDisposable
 
     public ConversionTests()
     {
-        request = new(Path.Combine(root.FullName, "music.bnk"), 58, Path.Combine(root.FullName, "song.wav"),
+        request = new(Path.Combine(root.FullName, "mus.bnk"), 58, Path.Combine(root.FullName, "song.wav"),
             Path.Combine(root.FullName, "set"), "unused", "unused", IntroId: 57);
         File.WriteAllBytes(request.BankPath, Pair(streamType: 0, memorySize: 123456));
         File.WriteAllBytes(request.ReplacementPath, Pcm(length: 48000 * 4));
@@ -108,6 +108,56 @@ public sealed class ConversionTests : IDisposable
                 Assert.Contains(result.Bank.Edits, e => i >= e.Offset && i < e.Offset + e.Width);
         await Assert.ThrowsAsync<IOException>(() => ConvertSet());
         Assert.Equal(copy, File.ReadAllBytes(result.Bank.OutputPath!));
+    }
+
+    [Theory]
+    [InlineData(12000, 36000, 12000)]
+    [InlineData(0, 36000, 18000)]
+    [InlineData(1200, 3600, 1200)]
+    public async Task CustomLoopExportsOnlyThroughBAndVerifiesPackage(int a, int b, int split)
+    {
+        byte[] original = File.ReadAllBytes(request.ReplacementPath);
+        var result = await ConvertSet(request with
+        {
+            CustomLoop = new("Custom", a, b, RepeatMode.Continuous), RepeatFullSong = a == 0
+        });
+        Assert.Equal(original, File.ReadAllBytes(request.ReplacementPath));
+        Assert.Equal(tools.Decoded![..(b * 4)], tools.Combined.ToArray());
+        Assert.Equal(split, result.Bank.SplitSample);
+        Assert.Equal(b - split, result.Parts[1].Metadata.SampleCount);
+        string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(request.BankPath)));
+        string output = Path.Combine(root.FullName, "override.pak");
+        Task<PackageReport> Package(ConversionReport report) => OmegaStrikersPackage.CreateAsync(
+            request.OutputDirectory, request.BankPath, output, hash, default, report);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            Package(result with { Bank = result.Bank with { SplitSample = split + 1 } }));
+        Assert.False(File.Exists(output));
+        var package = await Package(result);
+        Assert.Equal(a == 0, package.RepeatFullSong);
+        Assert.Equal(split / 48d, package.IntroMs);
+        Assert.Equal((b - split) / 48d, package.MainMs);
+    }
+
+    [Fact]
+    public async Task CustomLoopScalesSourcePositionsToEncodedRate()
+    {
+        File.WriteAllBytes(request.BankPath, Pair());
+        File.WriteAllBytes(Path.Combine(root.FullName, "57.wem"), Riff(Format(4005, 40000, 1), Data()));
+        var result = await ConvertSet(request with { CustomLoop = new("Custom", 12001, 24001, RepeatMode.Continuous) });
+        Assert.Equal(10001, result.Bank.SplitSample);
+        Assert.Equal(20001, result.Pcm.SampleCount);
+    }
+
+    [Fact]
+    public async Task RejectsInvalidCustomLoopBeforeDecoding()
+    {
+        var custom = request with { CustomLoop = new("Custom", 100, 200, RepeatMode.Continuous) };
+        await Assert.ThrowsAsync<ArgumentException>(() => ConvertSet(custom with { IntroId = null }));
+        await Assert.ThrowsAsync<ArgumentException>(() => ConvertSet(custom with { RepeatFullSong = true }));
+        await Assert.ThrowsAsync<ArgumentException>(() => ConvertSet(custom with { CustomLoop = new("Custom", 100, 200, RepeatMode.RepeatOnce) }));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => ConvertSet(custom with { CustomLoop = new("Custom", 200, 100, RepeatMode.Continuous) }));
+        Assert.Null(tools.Decoded);
+        Assert.False(Directory.Exists(request.OutputDirectory));
     }
 
     [Fact]

@@ -6,7 +6,7 @@ namespace Reprise.Core;
 public sealed record PackagedFile(string Path, long Size, string Sha256);
 
 /// <summary>Small, uncompressed Unreal Pak v3 overlays. Only writes known paths supplied by the game profile.</summary>
-internal static class PakV3
+internal static partial class PakV3
 {
     private const uint Magic = 0x5A6F12E1;
     private const int Version = 3;
@@ -19,9 +19,9 @@ internal static class PakV3
 
     internal static async Task<PackagedFile[]> WriteAsync(Stream pak, string mount, Input[] inputs, CancellationToken token)
     {
-        if (pak.Length != 0 || pak.Position != 0 || inputs.Length is < 1 or > 3 ||
+        if (pak.Length != 0 || pak.Position != 0 || inputs.Length is < 1 or > MaxEntries ||
             inputs.Select(i => i.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != inputs.Length)
-            throw new InvalidDataException("Expected a new archive and one to three distinct entries.");
+            throw new InvalidDataException("Expected a new archive and distinct entries within the music archive limit.");
         if (!mount.StartsWith("../../../", StringComparison.Ordinal) || !mount.EndsWith('/') ||
             !SafeRelativePath(mount[9..^1]) || inputs.Any(i => !SafeRelativePath(i.Name) || i.Data.Length == 0))
             throw new InvalidDataException("Unsafe package path or empty input.");

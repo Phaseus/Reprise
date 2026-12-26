@@ -35,14 +35,20 @@ or external audio tools.
 
 ## Use the desktop editor
 
-Select **Add game**, enter the extracted audio folder and optionally select
-a [game profile](docs/game-specific-settings.md). Search by title or WEM ID.
+Select **Add game**, choose a bundled [game profile](docs/game-specific-settings.md)
+or use Generic, then enter the extracted audio folder. Setup detects local
+audio tools and offers optional WinGet installs for FFmpeg and vgmstream.
+Search by title or WEM ID.
 Select either part of a configured song and click **Set editor** to hear
 both together. Drop one complete MP3, Ogg Vorbis or WAV file to replace
 the pair. Use **Hear transition** and **Hear repeat** to audition boundaries.
 
-Drag **A** and **B** or enter times to create custom preview regions. Select
-**Game loop** to return to exportable timing. See the
+Drag **A** and **B**, scroll over a handle, or use **+ Place at playhead**.
+Supported intro/theme pairs can export a continuous custom loop. Reprise
+plays to B and repeats A–B. Choose **Game loop** to restore preset timing.
+Reprise scans `Config` and its game subfolders for presets. Name each mod
+when exporting to `Output/<game>`. These folders live in the solution root
+during development and beside the executable in standalone copies. See the
 [desktop guide](docs/desktop.md) for tool paths, output and limitations.
 
 For a self-contained Windows build run the following from the repository root.

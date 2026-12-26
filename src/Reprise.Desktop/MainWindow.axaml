@@ -135,9 +135,9 @@
                 <ComboBox Grid.Column="2" x:Name="Regions" Width="137" ToolTip.Tip="Select a region to preview" IsEnabled="{Binding HasAudio}"/>
                 <Button Grid.Column="3" Classes="flat" Click="NewRegion" Margin="9,0,0,0" Foreground="{StaticResource Accent}" Content="+  Add loop" IsEnabled="{Binding HasAudio}"/>
               </Grid>
-              <Grid IsVisible="{Binding ShowPair}" ColumnDefinitions="*,Auto">
-                <TextBlock Text="After the map theme" FontSize="13" Foreground="#C5C6D7"/>
-                <ComboBox Grid.Column="1" x:Name="PairChoice" Width="218"><ComboBoxItem>Repeat map theme only</ComboBoxItem><ComboBoxItem>Repeat full song</ComboBoxItem></ComboBox>
+              <Grid IsVisible="{Binding ShowPair}" ColumnDefinitions="*,Auto" IsEnabled="{Binding !IsCustom}" ToolTip.Tip="Select Game loop to change the preset">
+                <TextBlock Text="{Binding Title, StringFormat='After the {0}'}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" Margin="0,0,12,0" FontSize="13" Foreground="#C5C6D7"/>
+                <ComboBox Grid.Column="1" x:Name="PairChoice" Width="218"><ComboBoxItem>Repeat theme only</ComboBoxItem><ComboBoxItem>Repeat full song</ComboBoxItem></ComboBox>
               </Grid>
               <Grid ColumnDefinitions="*,*,1.1*,Auto,Auto" ColumnSpacing="12" IsEnabled="{Binding HasAudio}">
                 <StackPanel Spacing="7"><TextBlock Classes="label" Text="A   START" Foreground="#B9A1FF"/><TextBox x:Name="Start" KeyDown="TimeKey" LostFocus="CommitTime" AutomationProperties.Name="Start time"/></StackPanel>
@@ -148,7 +148,16 @@
                 <Button Grid.Column="3" Click="Audition" VerticalAlignment="Bottom" Content="Play from A" Height="36"/>
                 <Button Grid.Column="4" Classes="flat" Click="DeleteRegion" VerticalAlignment="Bottom" IsVisible="{Binding IsCustom}" ToolTip.Tip="Remove this preview loop" AutomationProperties.Name="Remove loop"><PathIcon Data="M3 4H9V2H15V4H21V6H3Z M5 8H19L18 22H6Z M9 10V19H11V10Z M13 10V19H15V10Z"/></Button>
               </Grid>
-              <TextBlock Text="{Binding RegionInfo}" Classes="hint" Foreground="{StaticResource Subtle}"/>
+              <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8" IsEnabled="{Binding HasAudio}">
+                <ToggleButton x:Name="Place" Content="+  Place at playhead" ToolTip.Tip="Pause, then choose A or B" />
+                <Button Grid.Column="1" Content="A" Foreground="#B9A1FF" IsVisible="{Binding #Place.IsChecked}" Click="PlaceStart" AutomationProperties.Name="Move A to playhead"/>
+                <Button Grid.Column="2" Content="B" Foreground="#64E7DC" IsVisible="{Binding #Place.IsChecked}" Click="PlaceEnd" AutomationProperties.Name="Move B to playhead"/>
+                <TextBlock Grid.Column="4" Text="Wheel step (ms)" Classes="hint" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Column="5" Width="110" Minimum="1" Maximum="1000" Increment="1" FormatString="0.###"
+                               Value="{Binding WheelStep, Mode=TwoWay}" AutomationProperties.Name="Wheel step in milliseconds"
+                               ToolTip.Tip="Scroll over A or B. Up moves later, down moves earlier."/>
+              </Grid>
+              <TextBlock Text="{Binding RegionInfo}" Classes="hint" TextWrapping="Wrap" Foreground="{StaticResource Subtle}"/>
             </StackPanel>
           </Border>
         </Grid>

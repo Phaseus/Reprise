@@ -5,6 +5,13 @@ public enum RepeatMode { Off, Continuous, RepeatOnce }
 /// <summary>Half-open interval in PCM frames per channel.</summary>
 public sealed record LoopRegion(string Name, int Start, int End, RepeatMode Mode)
 {
+    public LoopRegion MovePoint(bool start, int frame, int frames)
+    {
+        Validate(frames);
+        return start ? this with { Start = Math.Clamp(frame, 0, End - 1) }
+            : this with { End = Math.Clamp(frame, Start + 1, frames) };
+    }
+
     public void Validate(int frames)
     {
         if (Start < 0 || End <= Start || End > frames || !Enum.IsDefined(Mode))

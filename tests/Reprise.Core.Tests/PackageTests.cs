@@ -24,6 +24,33 @@ public sealed class PackageTests : IDisposable
 
     public void Dispose() => root.Delete(recursive: true);
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("..")]
+    [InlineData("../other")]
+    [InlineData(@"C:\outside")]
+    [InlineData("NUL")]
+    [InlineData("com1.txt")]
+    [InlineData("invalid?")]
+    [InlineData("bad.")]
+    public void RejectsUnsafeModNames(string name) =>
+        Assert.Throws<InvalidDataException>(() => OmegaStrikersPackage.ModPaths(root.FullName, name));
+
+    [Fact]
+    public void DistinctModNamesShareGameDirectoryWithoutReplacingExistingExports()
+    {
+        string directory = GameFolders.Output(root.FullName, "", "Omega Strikers");
+        var first = OmegaStrikersPackage.ModPaths(directory, "My Mix");
+        Assert.Equal(Path.Combine(directory, "OmegaStrikers-Windows_My Mix_P.pak"), first.Package);
+        Directory.CreateDirectory(first.Folder);
+        Assert.Throws<IOException>(() => OmegaStrikersPackage.ModPaths(directory, "My Mix"));
+        var second = OmegaStrikersPackage.ModPaths(directory, "My Mix 2");
+        File.WriteAllText(second.Package, "previous");
+        Assert.Throws<IOException>(() => OmegaStrikersPackage.ModPaths(directory, "My Mix 2"));
+        Assert.Equal("previous", File.ReadAllText(second.Package));
+        Assert.True(Directory.Exists(first.Folder));
+    }
+
     private async Task PrepareAsync(bool pair = true, bool full = false)
     {
         string wave = Path.Combine(root.FullName, "input.wav");

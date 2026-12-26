@@ -5,6 +5,19 @@ must match the name in **Game settings**. Titles are active on scan.
 Omit the profile for a generic library. Unlabeled tracks show their numeric
 source ID. Keep executable paths and personal folders in local settings.
 
+Desktop builds and publishes include `Config/Omega Strikers/OmegaStrikers.json`.
+Development builds find `Config` beside `Reprise.slnx`. Standalone copies
+use `Config` beside the executable. Saving or opening a game creates its
+subfolder. Reopen **Add game** or **Game settings** to scan `Config` and
+its immediate subfolders for JSON presets. Move older presets from
+`Profiles` to `Config` for discovery. Profile **Browse** starts in
+`Config`. Selecting a profile fills the game name and profile
+path. The filename distinguishes multiple catalogs for one game. Generic
+clears the profile. Browse still supports catalogs outside the application.
+Put custom profiles under separate filenames to avoid update conflicts.
+The bundled profile covers the tested Round One pair. Community catalogs
+and personal paths stay outside the repository.
+
 Here is a minimal example for the verified Omega Strikers music bank.
 
 ```json
@@ -31,9 +44,10 @@ the source of a community catalog before relying on its labels.
 ## Per-song loop behavior
 
 **Set editor** appears on both tracks when the profile, bank hash, routes
-and ordered intro/theme playlist match. In the editor, **After the map
-theme** selects the repeat behavior. The first supported set is
+and ordered intro/theme playlist match. The dropdown beside **After the
+{song name}** selects the repeat behavior. The first supported set is
 [Round One in Omega Strikers](omega-strikers.md#phase-4-round-one).
+The repeat label uses the configured set name, falling back to the track title.
 
 | Choice | Playback order | When to use it |
 | --- | --- | --- |
@@ -45,5 +59,7 @@ first pass. The choice controls where the music returns after the theme
 ends. It does not request another character-selection or loading event.
 
 The selection belongs to the song during the current session and applies
-to conversion and package export. Custom regions are preview only.
+to conversion and package export. A continuous custom region on a
+supported replacement pair overrides preset timing until you select
+**Game loop** again.
 Saving edits to a project and revalidating them on reopen are planned.

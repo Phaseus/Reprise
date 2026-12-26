@@ -96,7 +96,8 @@ public static class ReplacementSimulator
         return new(route, node, clip, match.Status, lookup.Selected?.Metadata, shared);
     }
 
-    internal static SimulationReport Preview(BankReport bank, uint sourceId, uint? introId, ReplacementReport audio)
+    internal static SimulationReport Preview(BankReport bank, uint sourceId, uint? introId, ReplacementReport audio,
+        long? customSplit = null)
     {
         var metadata = audio.Metadata!;
         var main = Resolve(bank, sourceId);
@@ -113,10 +114,11 @@ public static class ReplacementSimulator
         if (introId is uint id)
         {
             var first = Resolve(bank, id);
-            sequence = PlanSequence(bank.Music, first, main, metadata);
+            sequence = PlanSequence(bank.Music, first, main, metadata, customSplit);
             split = sequence.SplitSample;
             intro = Compare(first, metadata, 0, split, warnings);
-            warnings.Add("The split preserves the original intro length to the nearest input frame. Musical alignment and seamless playback are unverified.");
+            warnings.Add(customSplit.HasValue ? "Custom intro length. In-game playback is unverified." :
+                "The split preserves the original intro length to the nearest input frame. Musical alignment and seamless playback are unverified.");
         }
 
         var theme = Compare(main, metadata, split, metadata.SampleCount, warnings);
@@ -176,7 +178,7 @@ public static class ReplacementSimulator
     }
 
     private static SequencePreview PlanSequence(MusicHierarchy music, Target first, Target main,
-        ReplacementMetadata audio)
+        ReplacementMetadata audio, long? customSplit)
     {
         var a = first.Route;
         var b = main.Route;
@@ -206,7 +208,7 @@ public static class ReplacementSimulator
             !FullSpan(first) || !FullSpan(main))
             throw new InvalidDataException("Paired previews require full-span clips, boundary cues and a zero-fade exit-marker transition.");
 
-        double frames = a.SegmentDurationMs * audio.SampleRateHz / 1000.0;
+        double frames = customSplit ?? (a.SegmentDurationMs * audio.SampleRateHz / 1000.0);
         if (frames < 0.5 || frames >= audio.SampleCount - 0.5)
             throw new InvalidDataException("Replacement must contain both the intro and at least one theme frame.");
         long split = (long)Math.Round(frames, MidpointRounding.AwayFromZero);

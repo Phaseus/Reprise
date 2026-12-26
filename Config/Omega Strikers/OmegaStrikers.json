@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "game": "Omega Strikers",
+  "titles": {
+    "128186285": "Round One! (Intro)",
+    "423360369": "Round One! (Map Theme)"
+  },
+  "bankSha256": "E9B18FC6D15173AFEF6859190C460BCF95C6C75C1A6E4E7097C6C20CEE101A01",
+  "pairs": [
+    { "name": "Round One!", "introId": 128186285, "themeId": 423360369 }
+  ]
+}

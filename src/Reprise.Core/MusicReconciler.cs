@@ -1,0 +1,211 @@
+using System.Security.Cryptography;
+
+namespace Reprise.Core;
+
+public sealed record MusicOption(uint Id, string Package, string Sha256, double DurationMs, uint? LinkedId);
+
+/// <summary>Owns verified, temporary copies of the input media until the user finishes choosing tracks.</summary>
+public sealed class MusicReconciler : IDisposable
+{
+    private sealed record Source(MusicOption Option, string Path, BankEdit[] Edits);
+    private readonly List<Source> sources = [];
+    private readonly DirectoryInfo work = Directory.CreateTempSubdirectory("Reprise-Merge-");
+    private readonly string original;
+    private readonly BankReport baseline;
+    private readonly string referenceHash;
+
+    private MusicReconciler(string path, BankReport bank, string hash) =>
+        (original, baseline, referenceHash) = (path, bank, hash);
+
+    public IEnumerable<MusicOption> Options => sources.Select(s => s.Option).OrderBy(o => o.Id);
+
+    public static Task<MusicReconciler> OpenAsync(string bank, IEnumerable<string> paths, CancellationToken token = default) =>
+        OpenAsync(bank, paths, OmegaStrikersPackage.OriginalSha256, token);
+
+    internal static async Task<MusicReconciler> OpenAsync(string bank, IEnumerable<string> paths, string hash, CancellationToken token)
+    {
+        string[] packages = paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).Take(65).ToArray();
+        if (packages.Length is < 2 or > 64 || packages.Any(p => !p.EndsWith(".pak", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Select 2–64 distinct music Pak files.");
+        await using var original = File.OpenRead(bank);
+        if (Convert.ToHexString(await SHA256.HashDataAsync(original, token)) != hash)
+            throw new InvalidDataException("Choose the supported original Omega Strikers mus.bnk.");
+        var baseline = await SoundBankInspector.InspectAsync(original.Name, token, includeMusic: true).SingleAsync(token);
+        if (baseline.HasErrors || baseline.Music == null) throw new InvalidDataException("Invalid original music bank.");
+        baseline.MediaAnalysis = MediaInspector.MatchBankOnly(baseline, token);
+        var session = new MusicReconciler(original.Name, baseline, hash);
+        try
+        {
+            foreach (var path in packages)
+            {
+                string directory = session.work.CreateSubdirectory(Guid.NewGuid().ToString("N")).FullName;
+                try { await session.ReadAsync(path, directory, original, token); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
+                {
+                    throw new InvalidDataException($"{Path.GetFileName(path)} — {ex.Message}", ex);
+                }
+            }
+            return session;
+        }
+        catch
+        {
+            session.Dispose();
+            throw;
+        }
+    }
+
+    private async Task ReadAsync(string package, string directory, FileStream originalFile, CancellationToken token)
+    {
+        var ids = await PakV3.ReadMusicAsync(package, directory, originalFile.Length, token);
+        string bank = Path.Combine(directory, "mus.bnk");
+        var copy = await MediaInspector.InspectAsync(bank, directory, token).SingleAsync(token);
+        if (copy.HasErrors || copy.Music == null || copy.MediaAnalysis == null)
+            throw new InvalidDataException("Invalid bank or mismatched media.");
+        var metadata = new Dictionary<uint, WemMetadata>();
+        var sizes = new Dictionary<uint, uint>();
+        foreach (uint id in ids)
+        {
+            var file = WemInspector.InspectFile(Path.Combine(directory, $"{id}.wem"), token);
+            if (file.Metadata is not { FormatTag: 0xFFFF, Loop: null, Channels: 1 or 2,
+                SampleRateHz: >= 8000 and <= 192000 } info || file.Size is not (> 0 and <= uint.MaxValue) ||
+                copy.MediaAnalysis.Comparisons.Count(c => c.SourceId == id && c.Status == MediaStatus.Matched) != 1)
+                throw new InvalidDataException($"Expected one matching Vorbis file for {id}.wem.");
+            metadata.Add(id, info);
+            sizes.Add(id, (uint)file.Size.Value);
+        }
+
+        var changes = new List<BankEdit>();
+        var remaining = ids.ToHashSet();
+        async Task Add(uint id, uint? linked, BankEdit[] edits)
+        {
+            string path = Path.Combine(directory, $"{id}.wem");
+            await using var input = File.OpenRead(path);
+            string digest = Convert.ToHexString(await SHA256.HashDataAsync(input, token));
+            var info = metadata[id];
+            var option = new MusicOption(id, package, digest, info.SampleCount * 1000d / info.SampleRateHz, linked);
+            sources.Add(new(option, path, edits));
+            remaining.Remove(id);
+        }
+
+        // A changed group loop belongs to both playlist entries. Never apply it to an unrelated theme.
+        foreach (var node in copy.Music.Nodes.Where(n => n.Playlist is [{ Loop: 0 }, _, _]))
+        {
+            var before = baseline.Music!.Nodes.SingleOrDefault(n => n.Id == node.Id);
+            if (before?.Playlist is not [{ Loop: 1 }, var opening, var theme]) continue;
+            uint Find(uint segment)
+            {
+                var routes = baseline.Music.Routes.Where(r => r.SegmentId == segment && remaining.Contains(r.SourceId)).ToArray();
+                return routes.Length == 1 ? routes[0].SourceId :
+                    throw new InvalidDataException($"Playlist {node.Id} requires both intro and theme media.");
+            }
+            uint a = Find(opening.SegmentId), b = Find(theme.SegmentId);
+            var first = metadata[a];
+            var last = metadata[b];
+            if (first.SampleRateHz != last.SampleRateHz || first.Channels != last.Channels)
+                throw new InvalidDataException("Incompatible intro and theme formats.");
+            var audio = new ReplacementMetadata("Vorbis", first.Channels, (int)first.SampleRateHz,
+                (long)first.SampleCount + last.SampleCount, "Encoded WEM frames");
+            var plan = ReplacementSimulator.Preview(baseline, b, a, new(directory, null, audio, null), first.SampleCount);
+            var edits = BankPatchPlan.Create(baseline, plan, true, sizes);
+            changes.AddRange(edits);
+            await Add(a, b, edits);
+            await Add(b, a, []);
+        }
+        foreach (uint id in remaining.ToArray())
+        {
+            var info = metadata[id];
+            var audio = new ReplacementMetadata("Vorbis", info.Channels, (int)info.SampleRateHz, info.SampleCount, "Encoded WEM frames");
+            var plan = ReplacementSimulator.Preview(baseline, id, null, new(directory, null, audio, null));
+            var edits = BankPatchPlan.Create(baseline, plan, false, sizes);
+            changes.AddRange(edits);
+            await Add(id, null, edits);
+        }
+        await using var modified = File.OpenRead(bank);
+        var expected = Ordered(changes);
+        await SoundBankWriter.VerifyBytesAsync(originalFile, modified, expected, token);
+        BankPatchPlan.VerifyParsed(baseline, copy, expected);
+    }
+
+    private static BankEdit[] Ordered(IEnumerable<BankEdit> edits)
+    {
+        var sorted = edits.OrderBy(e => e.Offset).ToArray();
+        for (int i = 1; i < sorted.Length; i++)
+            if (sorted[i].Offset < sorted[i - 1].Offset + sorted[i - 1].Width)
+                throw new InvalidDataException("Conflicting bank fields cannot be combined safely.");
+        return sorted;
+    }
+
+    public async Task<PackagedFile[]> WriteAsync(string destination, IReadOnlyDictionary<uint, string> choices,
+        CancellationToken token = default)
+    {
+        string output = Path.GetFullPath(destination);
+        OmegaStrikersPackage.CheckDestination(output, work.FullName);
+        var selected = new List<Source>();
+        foreach (var group in sources.GroupBy(s => s.Option.Id).OrderBy(g => g.Key))
+        {
+            if (choices.TryGetValue(group.Key, out string? path))
+                selected.Add(group.SingleOrDefault(s => s.Option.Package == path) ??
+                    throw new InvalidDataException($"Unknown choice for {group.Key}.wem."));
+            else if (group.All(s => s.Option.LinkedId == null) && group.Select(s => s.Option.Sha256).Distinct().Count() == 1)
+                selected.Add(group.First());
+            else throw new InvalidDataException($"Select a source for {group.Key}.wem.");
+        }
+        foreach (var item in selected)
+            if (item.Option.LinkedId is uint partner && !selected.Any(s => s.Option.Id == partner && s.Option.Package == item.Option.Package))
+                throw new InvalidDataException($"Keep {item.Option.Id}.wem and {partner}.wem together for full-song repeat.");
+
+        var edits = Ordered(selected.SelectMany(s => s.Edits));
+        string temp = Path.Combine(Path.GetDirectoryName(output)!, $".reprise-{Guid.NewGuid():N}.tmp");
+        string bank = Path.Combine(work.FullName, $"{Guid.NewGuid():N}.bnk");
+        var inputs = new List<PakV3.Input>();
+        bool cleanup = false;
+        try
+        {
+            await using var source = File.OpenRead(original);
+            if (Convert.ToHexString(await SHA256.HashDataAsync(source, token)) != referenceHash)
+                throw new InvalidDataException("Original bank changed. Reopen the mods.");
+            source.Position = 0;
+            await using (var generated = new FileStream(bank, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                await source.CopyToAsync(generated, token);
+                foreach (var edit in edits)
+                {
+                    generated.Position = edit.Offset;
+                    byte[] bytes = new byte[edit.Width];
+                    edit.Encode(bytes, edit.After);
+                    await generated.WriteAsync(bytes, token);
+                }
+            }
+            var verified = File.OpenRead(bank);
+            inputs.Add(new("Event/mus.bnk", verified));
+            await SoundBankWriter.VerifyBytesAsync(source, verified, edits, token);
+            var copy = await SoundBankInspector.InspectAsync(bank, token, includeMusic: true).SingleAsync(token);
+            BankPatchPlan.VerifyParsed(baseline, copy, edits);
+            foreach (var item in selected)
+            {
+                var data = File.OpenRead(item.Path);
+                inputs.Add(new($"Media/{item.Option.Id}.wem", data));
+                if (Convert.ToHexString(await SHA256.HashDataAsync(data, token)) != item.Option.Sha256)
+                    throw new InvalidDataException("Temporary media changed. Reopen the mods.");
+            }
+            PackagedFile[] files;
+            await using (var pak = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                cleanup = true;
+                files = await PakV3.WriteAsync(pak, OmegaStrikersPackage.Mount, inputs.ToArray(), token);
+                pak.Flush(true);
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(temp, output, false);
+            cleanup = false;
+            return files;
+        }
+        finally
+        {
+            foreach (var input in inputs) input.Data.Dispose();
+            if (cleanup) File.Delete(temp);
+        }
+    }
+
+    public void Dispose() => work.Delete(true);
+}

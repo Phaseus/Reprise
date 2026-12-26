@@ -90,6 +90,14 @@ public sealed class Waveform : Control
         return a <= 10 ? 1 : b <= 10 ? 2 : 0;
     }
 
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        int handle = Hit(e.GetPosition(this));
+        if (handle == 0 || e.Delta.Y == 0 || Model == null) return;
+        Model.ScrollPoint(handle == 1, e.Delta.Y);
+        e.Handled = true;
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         if (Model?.Audio == null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
@@ -124,11 +132,8 @@ public sealed class Waveform : Control
     {
         if (Model is not { Audio: { } audio } m) return;
         int frame = (int)Math.Round(audio.Frames * Math.Clamp((x - Padding) / (Bounds.Width - 2 * Padding), 0, 1));
-        int mode = m.IsCustom ? m.Repeat : 1;
-        if (dragging == 1)
-            m.EditRegion(Math.Min(frame, m.Region.End - 1), m.Region.End, mode);
-        else if (dragging == 2)
-            m.EditRegion(m.Region.Start, Math.Max(m.Region.Start + 1, frame), mode);
+        if (dragging is 1 or 2)
+            m.MovePoint(dragging == 1, frame);
         else
             m.Seek(frame);
     }

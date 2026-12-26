@@ -3,7 +3,8 @@ using System.Security.Cryptography;
 namespace Reprise.Core;
 
 public sealed record ConversionRequest(string BankPath, uint SourceId, string ReplacementPath, string OutputDirectory,
-    string FfmpegPath, string WwiseConsolePath, uint? IntroId = null, bool RepeatFullSong = false, string? MediaRoot = null);
+    string FfmpegPath, string WwiseConsolePath, uint? IntroId = null, bool RepeatFullSong = false, string? MediaRoot = null,
+    LoopRegion? CustomLoop = null);
 
 /// <summary>Half-open interval in the resampled PCM, with the corresponding encoded media.</summary>
 public sealed record ConvertedPart(uint SourceId, long StartFrame, long EndFrameExclusive, string Path,
@@ -42,10 +43,20 @@ public static class ReplacementConverter
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         using var audioLock = new FileStream(audioPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         var (bank, audio) = await SoundBankWriter.ReadInputsAsync(bankPath, audioPath, request.MediaRoot, token);
-        var plan = ReplacementSimulator.Preview(bank, request.SourceId, request.IntroId, audio);
+        var input = audio.Metadata!;
+        var loop = request.CustomLoop;
+        if (loop != null)
+        {
+            if (request.IntroId == null || loop.Mode != RepeatMode.Continuous ||
+                request.RepeatFullSong != (loop.Start == 0) || loop.End < 2)
+                throw new ArgumentException("Choose a continuous loop on an intro/theme pair. Only A = 0 repeats both parts.");
+            loop.Validate(checked((int)input.SampleCount));
+        }
+        var (planned, plannedSplit) = ApplyLoop(input, input, loop);
+        var plan = ReplacementSimulator.Preview(bank, request.SourceId, request.IntroId,
+            audio with { Metadata = planned }, plannedSplit);
         // Refuse unsupported routes before invoking either external process.
         BankPatchPlan.Create(bank, plan, request.RepeatFullSong);
-        var input = audio.Metadata!;
         var (rate, channels, basis) = SelectFormat(bank, Parts(plan), input);
         long expected = ConversionPcm.ExpectedFrames(input, rate, channels);
 
@@ -64,8 +75,9 @@ public static class ReplacementConverter
             token.ThrowIfCancellationRequested();
             var pcm = ConversionPcm.Measure(new FileInfo(raw).Length, rate, channels, expected,
                 input.SampleRateHz != rate);
+            (pcm, long? split) = ApplyLoop(input, pcm, loop);
             var measured = audio with { Metadata = pcm };
-            var preview = ReplacementSimulator.Preview(bank, request.SourceId, request.IntroId, measured);
+            var preview = ReplacementSimulator.Preview(bank, request.SourceId, request.IntroId, measured, split);
             BankPatchPlan.Create(bank, preview, request.RepeatFullSong);
             var parts = Parts(preview);
             var waves = new List<string>();
@@ -73,7 +85,7 @@ public static class ReplacementConverter
             {
                 foreach (var part in parts)
                     waves.Add(await ConversionPcm.WritePartAsync(decoded, work, pcm, part, token));
-                if (decoded.Position != decoded.Length)
+                if (decoded.Position != pcm.SampleCount * pcm.Channels * sizeof(short))
                     throw new InvalidDataException("PCM frames remain after the final part.");
             }
 
@@ -88,7 +100,7 @@ public static class ReplacementConverter
             var patch = new BankPatchRequest(bankPath, request.SourceId, audioPath, stagedBank,
                 request.IntroId, request.RepeatFullSong, request.MediaRoot);
             var report = await SoundBankWriter.WriteAsync(patch, source, bank, measured, stagedBank,
-                results.ToDictionary(p => p.SourceId, p => p.Size), token);
+                results.ToDictionary(p => p.SourceId, p => p.Size), token, split);
             Directory.Delete(work, recursive: true);
             var verified = await MediaInspector.InspectAsync(stagedBank, staging, token).SingleAsync(token);
             if (verified.HasErrors || verified.MediaAnalysis == null ||
@@ -106,6 +118,21 @@ public static class ReplacementConverter
             if (!published && Directory.Exists(staging))
                 Directory.Delete(staging, recursive: true);
         }
+    }
+
+    // A and B are source frames. Round absolute boundaries once, keeping the measured resampler tail at EOF.
+    private static (ReplacementMetadata Audio, long? Split) ApplyLoop(ReplacementMetadata input,
+        ReplacementMetadata decoded, LoopRegion? loop)
+    {
+        if (loop == null) return (decoded, null);
+        long Scale(int frame) => (long)Math.Round((decimal)frame * decoded.SampleRateHz / input.SampleRateHz,
+            MidpointRounding.AwayFromZero);
+        long end = loop.End == input.SampleCount ? decoded.SampleCount : Scale(loop.End);
+        // A zero start repeats the whole playlist. Both physical media still need nonempty ranges.
+        long split = loop.Start == 0 ? end / 2 : Scale(loop.Start);
+        if (split <= 0 || split >= end || end > decoded.SampleCount)
+            throw new InvalidDataException("The loop needs a nonempty intro and theme at the output sample rate.");
+        return (decoded with { SampleCount = end, TimingBasis = "Custom loop ending at B (exclusive)" }, split);
     }
 
     private static PartPreview[] Parts(SimulationReport plan) =>

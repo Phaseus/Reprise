@@ -10,14 +10,31 @@ public sealed record PackageReport(string OutputPath, string Sha256, long Size, 
 public static class OmegaStrikersPackage
 {
     internal const string OriginalSha256 = "E9B18FC6D15173AFEF6859190C460BCF95C6C75C1A6E4E7097C6C20CEE101A01";
-    private const string Mount = "../../../OmegaStrikers/Content/WwiseAudio/";
+    internal const string Mount = "../../../OmegaStrikers/Content/WwiseAudio/";
+
+    public static (string Folder, string Package) ModPaths(string gameDirectory, string modName)
+    {
+        string name = modName.Trim();
+        string device = name.Split('.')[0].TrimEnd().ToUpperInvariant();
+        if (name.Length is 0 or > 100 || name.EndsWith('.') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            name.IndexOfAny(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) >= 0 ||
+            device is "CON" or "PRN" or "AUX" or "NUL" ||
+            device.Length == 4 && (device[..3] is "COM" or "LPT") && "123456789¹²³".Contains(device[3]))
+            throw new InvalidDataException("Choose a valid Windows mod name of 1–100 characters without a path.");
+
+        string folder = Path.Combine(gameDirectory, name);
+        string package = Path.Combine(gameDirectory, $"OmegaStrikers-Windows_{name}_P.pak");
+        if (Path.Exists(folder) || Path.Exists(package))
+            throw new IOException("A mod with this name already exists. Choose a different name.");
+        return (folder, package);
+    }
 
     public static Task<PackageReport> CreateAsync(string conversionDirectory, string originalBank,
-        string outputPath, CancellationToken token = default) =>
-        CreateAsync(conversionDirectory, originalBank, outputPath, OriginalSha256, token);
+        string outputPath, CancellationToken token = default, ConversionReport? conversion = null) =>
+        CreateAsync(conversionDirectory, originalBank, outputPath, OriginalSha256, token, conversion);
 
     internal static async Task<PackageReport> CreateAsync(string conversionDirectory, string originalBank,
-        string outputPath, string referenceHash, CancellationToken token)
+        string outputPath, string referenceHash, CancellationToken token, ConversionReport? conversion = null)
     {
         token.ThrowIfCancellationRequested();
         string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(conversionDirectory));
@@ -51,7 +68,7 @@ public static class OmegaStrikersPackage
         if (second != null)
             inputs.Add(new($"Media/{Path.GetFileName(media[1])}", second));
 
-        var (plan, full) = await ValidateSetAsync(original, bank, directory, media, token);
+        var (plan, full) = await ValidateSetAsync(original, bank, directory, media, token, conversion);
         string temp = Path.Combine(Path.GetDirectoryName(output)!, $".reprise-{Guid.NewGuid():N}.tmp");
         bool cleanup = false;
         try
@@ -82,7 +99,7 @@ public static class OmegaStrikersPackage
         }
     }
 
-    private static void CheckDestination(string path, string directory)
+    internal static void CheckDestination(string path, string directory)
     {
         if (!Path.GetExtension(path).Equals(".pak", StringComparison.OrdinalIgnoreCase) ||
             Path.GetFileName(path).Contains(':'))
@@ -95,7 +112,7 @@ public static class OmegaStrikersPackage
     }
 
     private static async Task<(SimulationReport Plan, bool Full)> ValidateSetAsync(FileStream original,
-        FileStream bank, string directory, string[] paths, CancellationToken token)
+        FileStream bank, string directory, string[] paths, CancellationToken token, ConversionReport? conversion)
     {
         var baseline = await SoundBankInspector.InspectAsync(original.Name, token, includeMusic: true).SingleAsync(token);
         if (baseline.HasErrors || baseline.Music == null)
@@ -145,9 +162,14 @@ public static class OmegaStrikersPackage
             throw new InvalidDataException("The two parts use different audio formats.");
         var combined = new ReplacementMetadata("Vorbis", format.Channels, (int)format.SampleRateHz,
             metadata.Values.Sum(m => m.SampleCount), "Encoded WEM frames");
-        var plan = ReplacementSimulator.Preview(baseline, main, intro, new(directory, null, combined, null));
+        if (conversion != null && (conversion.Bank.SourceId != main || conversion.Bank.IntroId != intro ||
+            conversion.Bank.RepeatFullSong != full || conversion.Pcm.SampleCount != combined.SampleCount ||
+            conversion.Pcm.SampleRateHz != combined.SampleRateHz))
+            throw new InvalidDataException("The package timing does not match the conversion.");
+        var plan = ReplacementSimulator.Preview(baseline, main, intro, new(directory, null, combined, null),
+            conversion?.Bank.SplitSample);
         if (intro is uint idIntro && plan.Sequence?.SplitSample != metadata[idIntro].SampleCount)
-            throw new InvalidDataException("The intro length does not match the original split.");
+            throw new InvalidDataException("The intro length does not match the expected split.");
         var edits = BankPatchPlan.Create(baseline, plan, full, sizes);
         await SoundBankWriter.VerifyBytesAsync(original, bank, edits, token);
         BankPatchPlan.VerifyParsed(baseline, copy, edits);

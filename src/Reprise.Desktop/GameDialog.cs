@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Reprise.Core;
 
 namespace Reprise.Desktop;
 
@@ -11,12 +12,12 @@ public sealed class GameDialog : Window
     private readonly StackPanel fields = new() { Spacing = 8 };
     private readonly TextBlock error = new() { Foreground = Brush.Parse("#FFA8AC"), TextWrapping = TextWrapping.Wrap };
 
-    public GameDialog(GameSettings? game)
+    public GameDialog(GameSettings? game, GameSettings[]? saved = null)
     {
         Title = game == null ? "Add game" : "Game settings";
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Width = 610;
-        Height = 722;
+        Height = 710;
         MinWidth = 480;
         MinHeight = 500;
         var page = new Grid { RowDefinitions = new("Auto,*,Auto"), Margin = new(26, 20) };
@@ -24,13 +25,36 @@ public sealed class GameDialog : Window
         var scroller = new ScrollViewer { Content = fields };
         Grid.SetRow(scroller, 1);
         page.Children.Add(scroller);
+        var picker = new ComboBox { PlaceholderText = "Choose a game profile", HorizontalAlignment = HorizontalAlignment.Stretch };
+        fields.Children.Add(picker);
         var name = Field("Game name", game?.Name, "Omega Strikers");
-        var assets = Field("Extracted game audio", game?.Assets, "Folder containing banks and media", "folder");
-        var profile = Field("Title and loop profile   ·   Optional", game?.Profile, "JSON profile, or leave blank for WEM IDs", "json");
-        var output = Field("Mod output", game?.Output, "Choose a folder outside the game", "folder");
-        var ffmpeg = Field("FFmpeg", game?.Ffmpeg, "For replacement preview and conversion", "exe");
-        var vgm = Field("vgmstream-cli", game?.Vgmstream, "For original Vorbis WEM playback", "exe");
-        var console = Field("WwiseConsole", game?.Console, "For mod export", "exe");
+        var assets = Field("Extracted game audio", game?.Assets, "Folder containing banks and media", "folder",
+            () => AppFolders.Extracted(Value(name)));
+        var profile = Field("Title and loop profile   ·   Optional", game?.Profile, "JSON profile, or leave blank for WEM IDs", "json",
+            () => Directory.CreateDirectory(AppFolders.Config).FullName);
+        var output = Field("Mod output root   ·   Clear to restore the default",
+            string.IsNullOrWhiteSpace(game?.Output) ? AppFolders.Output : game.Output, AppFolders.Output, "folder",
+            () => Directory.CreateDirectory(AppFolders.Output).FullName);
+        var discover = new Button { Content = "Find installed tools" };
+        var installFf = new Button { Content = "Install FFmpeg" };
+        var installVg = new Button { Content = "Install vgmstream" };
+        var launcher = new Button { Content = "Get Wwise" };
+        var buttons = new WrapPanel();
+        foreach (var button in new[] { discover, installFf, installVg, launcher })
+        {
+            button.Margin = new Thickness(0, 5, 5, 0);
+            button.Padding = new Thickness(9, 7);
+            buttons.Children.Add(button);
+        }
+        fields.Children.Add(buttons);
+        var note = new TextBlock { Classes = { "hint" }, TextWrapping = TextWrapping.Wrap };
+        fields.Children.Add(note);
+        var ffmpeg = Field("FFmpeg", game?.Ffmpeg, "For replacement preview and conversion", "exe",
+            () => AppFolders.FirstFolder(Path.Combine(AppFolders.Root, "Tools", "FFmpeg", "bin"), Path.Combine(AppFolders.Root, "Tools")));
+        var vgm = Field("vgmstream-cli", game?.Vgmstream, "For original Vorbis WEM playback", "exe",
+            () => AppFolders.FirstFolder(Path.Combine(AppFolders.Root, "Tools", "vgmstream"), Path.Combine(AppFolders.Root, "Tools")));
+        var console = Field("WwiseConsole", game?.Console, "For mod export", "exe",
+            () => AppFolders.FirstFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Audiokinetic")));
         var save = new Button { Content = "Save and scan", Classes = { "primary" } };
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => Close(null);
@@ -41,17 +65,101 @@ public sealed class GameDialog : Window
         Grid.SetRow(footer, 2);
         page.Children.Add(footer);
         Content = page;
+        var options = new List<ProfileOption>();
+        bool updating = false;
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (updating || picker.SelectedIndex < 0) return;
+            if (picker.SelectedIndex == 0) { profile.Text = ""; return; }
+            var choice = options[picker.SelectedIndex - 1];
+            name.Text = choice.Game;
+            profile.Text = choice.Path;
+        };
+        profile.TextChanged += (_, _) =>
+        {
+            updating = true;
+            int index = options.FindIndex(p => p.Path.Equals(Value(profile), StringComparison.OrdinalIgnoreCase));
+            picker.SelectedIndex = Value(profile) == "" ? 0 : index < 0 ? -1 : index + 1;
+            updating = false;
+        };
+        async Task Detect()
+        {
+            var found = await Task.Run(DependencySetup.Discover);
+            void Fill(TextBox box, string? path, Func<GameSettings, string> previous)
+            {
+                if (Value(box).Length == 0)
+                    box.Text = (saved ?? []).Select(previous).FirstOrDefault(File.Exists) ?? path;
+            }
+            Fill(ffmpeg, found.Ffmpeg, g => g.Ffmpeg);
+            Fill(vgm, found.Vgmstream, g => g.Vgmstream);
+            Fill(console, found.Console, g => g.Console);
+            installFf.IsVisible = !File.Exists(Value(ffmpeg));
+            installVg.IsVisible = !File.Exists(Value(vgm));
+            launcher.IsVisible = !File.Exists(Value(console));
+            note.Text = "Review detected paths before saving. Browse to override them.";
+        }
+        async Task RunSetup(Func<Task> action)
+        {
+            buttons.IsEnabled = save.IsEnabled = cancel.IsEnabled = false;
+            error.Text = "";
+            try { await action(); }
+            catch (Exception ex) { error.Text = ex.Message; note.Text = "Check paths or choose Browse to configure manually."; }
+            finally { buttons.IsEnabled = save.IsEnabled = cancel.IsEnabled = true; }
+        }
+        Opened += async (_, _) => await RunSetup(async () =>
+        {
+            var catalog = await Task.Run(() => SetupDiscovery.Presets(AppFolders.Root));
+            options = catalog.Profiles;
+            updating = true;
+            picker.ItemsSource = new[] { "Generic • No profile" }.Concat(options.Select(p =>
+                $"{p.Game}   ·   {Path.GetFileName(p.Path)}")).ToArray();
+            int index = options.FindIndex(p => p.Path.Equals(Value(profile), StringComparison.OrdinalIgnoreCase));
+            picker.SelectedIndex = Value(profile) == "" ? 0 : index < 0 ? -1 : index + 1;
+            updating = false;
+            if (catalog.Errors.Count > 0) error.Text = $"Skipped {catalog.Errors.Count} invalid profile(s). {catalog.Errors[0]}";
+            await Detect();
+        });
+        discover.Click += async (_, _) => await RunSetup(Detect);
+        async Task Install(bool isFfmpeg)
+        {
+            string id = isFfmpeg ? "Gyan.FFmpeg" : "vgmstream.vgmstream";
+            var confirm = new Window { Title = "Install dependency", Width = 448, Height = 188,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, CanResize = false };
+            var yes = new Button { Content = "Install for this user", Classes = { "primary" } };
+            var no = new Button { Content = "Cancel" };
+            yes.Click += (_, _) => confirm.Close(true);
+            no.Click += (_, _) => confirm.Close(false);
+            confirm.Content = new StackPanel { Margin = new Thickness(24), Spacing = 20, Children = {
+                new TextBlock { Text = $"Download and install {id} through Windows Package Manager? Existing installations will not be upgraded.", TextWrapping = TextWrapping.Wrap },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { no, yes } } } };
+            if (!await confirm.ShowDialog<bool>(this)) return;
+            note.Text = $"Installing {id} through WinGet…";
+            await DependencySetup.InstallAsync(isFfmpeg);
+            await Detect();
+            if (!File.Exists(Value(isFfmpeg ? ffmpeg : vgm)))
+                note.Text = "Installed. Rescan after restarting Reprise or browse to the executable.";
+        }
+        installFf.Click += async (_, _) => await RunSetup(() => Install(true));
+        installVg.Click += async (_, _) => await RunSetup(() => Install(false));
+        launcher.Click += async (_, _) => await RunSetup(() =>
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.audiokinetic.com/en/download/") { UseShellExecute = true });
+            return Task.CompletedTask;
+        });
         save.Click += async (_, _) =>
         {
             save.IsEnabled = false;
             try
             {
-                var result = new GameSettings(Value(name), Value(assets), Value(profile), Value(output),
+                string outputPath = Value(output);
+                if (outputPath.Equals(AppFolders.Output, StringComparison.OrdinalIgnoreCase)) outputPath = "";
+                var result = new GameSettings(Value(name), Value(assets), Value(profile), outputPath,
                     Value(ffmpeg), Value(vgm), Value(console));
                 await Task.Run(() =>
                 {
                     if (result.Name.Length == 0 || !Directory.Exists(result.Assets))
                         throw new InvalidDataException("Enter a game name and an existing extracted audio folder.");
+                    GameFolders.Output(AppFolders.Root, result.Output, result.Name);
                     if (result.Output.Length > 0 && !Directory.Exists(result.Output))
                         throw new InvalidDataException("Choose an existing output folder.");
                     foreach (string tool in new[] { result.Ffmpeg, result.Vgmstream, result.Console })
@@ -68,7 +176,7 @@ public sealed class GameDialog : Window
 
     private static string Value(TextBox box) => box.Text?.Trim().Trim('"') ?? "";
 
-    private TextBox Field(string label, string? value, string hint, string? kind = null)
+    private TextBox Field(string label, string? value, string hint, string? kind = null, Func<string>? defaultFolder = null)
     {
         fields.Children.Add(new TextBlock { Text = label, FontSize = 13, Margin = new(0, 4, 0, 0) });
         var line = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
@@ -83,9 +191,20 @@ public sealed class GameDialog : Window
             {
                 try
                 {
+                    string current = Value(box);
+                    string BrowseFolder()
+                    {
+                        if (kind != "json")
+                        {
+                            if (Directory.Exists(current)) return current;
+                            if (File.Exists(current)) return Path.GetDirectoryName(Path.GetFullPath(current))!;
+                        }
+                        return defaultFolder?.Invoke() ?? AppFolders.Root;
+                    }
+                    var start = await StorageProvider.TryGetFolderFromPathAsync(BrowseFolder());
                     IStorageItem? selected = kind == "folder"
-                        ? (await StorageProvider.OpenFolderPickerAsync(new() { Title = label })).FirstOrDefault()
-                        : (await StorageProvider.OpenFilePickerAsync(new() { Title = label,
+                        ? (await StorageProvider.OpenFolderPickerAsync(new() { Title = label, SuggestedStartLocation = start })).FirstOrDefault()
+                        : (await StorageProvider.OpenFilePickerAsync(new() { Title = label, SuggestedStartLocation = start,
                             FileTypeFilter = [new(kind) { Patterns = ["*." + kind] }] })).FirstOrDefault();
                     if (selected?.TryGetLocalPath() is string path) box.Text = path;
                 }

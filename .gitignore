@@ -27,6 +27,12 @@ Extracted/
 Modified/
 ReplacementAudio/
 TestOutput/
+/Output/
+/Config/*
+!/Config/Omega Strikers/
+/Config/Omega Strikers/*
+!/Config/Omega Strikers/OmegaStrikers.json
+*.lnk
 Mods/
 
 # Game data, recordings and external binaries

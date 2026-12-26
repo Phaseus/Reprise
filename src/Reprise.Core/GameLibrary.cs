@@ -7,7 +7,7 @@ namespace Reprise.Core;
 public sealed record GameProfile(int SchemaVersion, string Game, Dictionary<uint, string> Titles,
     string? BankSha256 = null, IntroPair[]? Pairs = null, string? Source = null)
 {
-    public static GameProfile Load(string path, string game)
+    public static GameProfile Load(string path, string? game)
     {
         using var file = File.OpenRead(path);
         if (file.Length > 4 * 1024 * 1024)
@@ -17,7 +17,9 @@ public sealed record GameProfile(int SchemaVersion, string Game, Dictionary<uint
             AllowDuplicateProperties = false, MaxDepth = 8
         });
         if (result is not { SchemaVersion: 1, Titles: not null } ||
-            !string.Equals(result.Game, game, StringComparison.OrdinalIgnoreCase))
+            string.IsNullOrWhiteSpace(result.Game) || result.Game.Length > 100 ||
+            result.Game != result.Game.Trim() ||
+            game != null && !string.Equals(result.Game, game, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"Select a version 1 profile for {game}.");
         if (result.Titles.Any(p => p.Key == 0 || string.IsNullOrWhiteSpace(p.Value) || p.Value.Length > 180))
             throw new InvalidDataException("Every profile title needs a nonzero WEM ID and a short name.");

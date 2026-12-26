@@ -100,6 +100,17 @@ public partial class MainWindow : Window
     {
         base.OnKeyDown(e);
         if (e.Handled || e.Source is TextBox or ComboBox || Model.Exporting) return;
+        if (Model.HasAudio && e.Key is Key.Add or Key.OemPlus)
+        {
+            Place.IsChecked = true;
+            e.Handled = true;
+        }
+        if (Place.IsChecked == true && e.Key is Key.A or Key.B or Key.Escape)
+        {
+            if (e.Key != Key.Escape) Model.PlacePoint(e.Key == Key.A);
+            Place.IsChecked = false;
+            e.Handled = true;
+        }
         if (e.Key == Key.Space) { Model.TogglePlay(); e.Handled = true; }
         if (Timeline.IsFocused && e.Key is Key.Left or Key.Right && Model.Audio is { } clip)
         {
@@ -115,6 +126,7 @@ public partial class MainWindow : Window
             var files = await StorageProvider.OpenFilePickerAsync(new()
             {
                 Title = "Import replacement audio", AllowMultiple = false,
+                SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(AppFolders.ReplacementAudio),
                 FileTypeFilter = [new("Audio") { Patterns = ["*.mp3", "*.ogg", "*.wav"] }]
             });
             if (files.FirstOrDefault()?.TryGetLocalPath() is string path)
@@ -136,7 +148,7 @@ public partial class MainWindow : Window
     private async Task Configure(GameSettings? previous)
     {
         if (Model.Playing) Model.TogglePlay();
-        var dialog = new GameDialog(previous);
+        var dialog = new GameDialog(previous, Model.Games.ToArray());
         if (await dialog.ShowDialog<GameSettings?>(this) is { } game)
         {
             try { await Model.SaveGameAsync(game, previous); }
@@ -166,7 +178,6 @@ public partial class MainWindow : Window
     private void Transition(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (Model.Audio == null) return;
-        Model.SelectRegion(0);
         Model.Seek(Model.Split - 3 * Model.Audio.Rate);
         if (!Model.Playing) Model.TogglePlay();
     }
@@ -178,6 +189,18 @@ public partial class MainWindow : Window
     }
     private async void Next(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.MoveAsync(1);
     private void PlayPause(object? sender, Avalonia.Interactivity.RoutedEventArgs e) { Model.TogglePlay(); Timeline.Focus(); }
+    private void PlaceStart(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        Model.PlacePoint(true);
+        Place.IsChecked = false;
+    }
+
+    private void PlaceEnd(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        Model.PlacePoint(false);
+        Place.IsChecked = false;
+    }
+
     private void NewRegion(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Model.AddRegion();
     private void DeleteRegion(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Model.DeleteRegion();
     private void Audition(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -186,5 +209,16 @@ public partial class MainWindow : Window
         if (!Model.Playing) Model.TogglePlay();
     }
     private void Cancel(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Model.Cancel();
-    private async void Export(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.ExportAsync();
+    private async void Export(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (!Model.CanExport) return;
+        try
+        {
+            if (Model.Playing) Model.TogglePlay();
+            var dialog = new ExportDialog(Model.ExportDirectory, Model.SuggestedModName);
+            if (await dialog.ShowDialog<string?>(this) is { } name)
+                await Model.ExportAsync(name);
+        }
+        catch (Exception ex) { Model.Status = ex.Message; }
+    }
 }
