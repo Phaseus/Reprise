@@ -140,11 +140,12 @@ internal static class MusicFixture
     }
 
     internal static byte[] Pair(short themeLoop = 0, bool seamless = true, byte streamType = 2,
-        bool repeatedPlay = false)
+        bool repeatedPlay = false, uint memorySize = 0)
     {
         byte[] LeafTrack(uint id, uint parent, uint source, double duration) => Item(11, id, Bytes(w =>
         {
-            w.Write(Track(source, duration, streamType: streamType, sourceId: source, beginTrim: 0)[9..]);
+            w.Write(Track(source, duration, streamType: streamType, memorySize: memorySize,
+                sourceId: source, beginTrim: 0)[9..]);
             w.Write(0u);
             NodeBase(w, parent);
             w.Write(new byte[5]);

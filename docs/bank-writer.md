@@ -1,5 +1,8 @@
 # Phase 5 experimental SoundBank writer
 
+For conversion with matching replacement media, use the separate
+[Phase 6 conversion command](audio-conversion.md).
+
 `patch` produces a timing experiment for one little-endian v145 bank.
 Use it offline with extracted copies and a separate output directory.
 **The resulting bank is incomplete for game use.** Reprise reads the supplied

@@ -36,7 +36,14 @@ public static class SoundBankWriter
         await using var source = new FileStream(bankPath, FileMode.Open, FileAccess.Read, FileShare.Read,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         using var audioLock = new FileStream(audioPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var bank = await MediaInspector.InspectAsync(bankPath, request.MediaRoot, cancellationToken)
+        var (bank, audio) = await ReadInputsAsync(bankPath, audioPath, request.MediaRoot, cancellationToken);
+        return await WriteAsync(request, source, bank, audio, output, null, cancellationToken);
+    }
+
+    internal static async Task<(BankReport, ReplacementReport)> ReadInputsAsync(string bankPath,
+        string audioPath, string? mediaRoot, CancellationToken cancellationToken)
+    {
+        var bank = await MediaInspector.InspectAsync(bankPath, mediaRoot, cancellationToken)
             .SingleAsync(cancellationToken);
         if (bank.HasErrors)
             throw new InvalidDataException(bank.Diagnostics.First(d => d.Severity == Severity.Error).Message);
@@ -44,11 +51,19 @@ public static class SoundBankWriter
             cancellationToken);
         if (audio.HasErrors)
             throw new InvalidDataException($"Replacement audio: {audio.Diagnostic!.Message}");
+        return (bank, audio);
+    }
 
+    internal static async Task<BankPatchReport> WriteAsync(BankPatchRequest request, FileStream source,
+        BankReport bank, ReplacementReport audio, string? output, IReadOnlyDictionary<uint, uint>? encodedSizes,
+        CancellationToken cancellationToken)
+    {
         var preview = ReplacementSimulator.Preview(bank, request.SourceId, request.IntroId, audio);
-        var edits = BankPatchPlan.Create(bank, preview, request.RepeatFullSong);
+        var edits = BankPatchPlan.Create(bank, preview, request.RepeatFullSong, encodedSizes);
         var warnings = bank.Diagnostics.Select(d => d.Message).Concat(preview.Warnings).ToList();
-        warnings.Add("Experimental bank only. Audio, media byte sizes and BKHD hash are unchanged. In-game behavior is unverified.");
+        warnings.Add(encodedSizes == null
+            ? "Experimental bank only. Audio, media byte sizes and BKHD hash are unchanged. In-game behavior is unverified."
+            : "Experimental conversion. BKHD hash is unchanged. Packaging and in-game behavior are unverified.");
 
         string? temporary = null;
         try
@@ -89,8 +104,8 @@ public static class SoundBankWriter
                     BankPatchPlan.VerifyParsed(bank, copy, edits);
                 }
 
-                report = new BankPatchReport(bankPath, output, bank.BankId!.Value, bank.Version!.Value,
-                    request.SourceId, request.IntroId, audioPath, preview.Sequence?.SplitSample, request.RepeatFullSong,
+                report = new BankPatchReport(bank.Path, output, bank.BankId!.Value, bank.Version!.Value,
+                    request.SourceId, request.IntroId, audio.Path, preview.Sequence?.SplitSample, request.RepeatFullSong,
                     source.Length, check.Changed, check.Original, check.Expected, edits, warnings);
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -116,20 +131,29 @@ public static class SoundBankWriter
         if (!Path.GetExtension(path).Equals(".bnk", StringComparison.OrdinalIgnoreCase) ||
             Path.GetFileName(path).Contains(':'))
             throw new ArgumentException("Choose a new .bnk output filename.");
+        CheckNewDestination(path);
+    }
+
+    internal static void CheckNewDestination(string path)
+    {
         if (File.Exists(path) || Directory.Exists(path))
-            throw new IOException($"Output already exists. Choose a new filename: {path}");
+            throw new IOException($"Output already exists. Choose a new path: {path}");
+        if (IsSourceDirectory(Path.GetFileName(path)))
+            throw new IOException($"Choose an output outside source folders: {path}");
         var parent = new DirectoryInfo(Path.GetDirectoryName(path)!);
         if (!parent.Exists)
             throw new DirectoryNotFoundException($"Create the output directory first: {parent.FullName}");
         for (var folder = parent; folder != null; folder = folder.Parent)
         {
-            if ((folder.Attributes & FileAttributes.ReparsePoint) != 0 ||
-                folder.Name.Equals("Original", StringComparison.OrdinalIgnoreCase) ||
-                folder.Name.Equals("Extracted", StringComparison.OrdinalIgnoreCase) ||
-                folder.Name.Equals("ReplacementAudio", StringComparison.OrdinalIgnoreCase))
+            if ((folder.Attributes & FileAttributes.ReparsePoint) != 0 || IsSourceDirectory(folder.Name))
                 throw new IOException($"Choose an output outside source folders and directory links: {folder.FullName}");
         }
     }
+
+    private static bool IsSourceDirectory(string name) =>
+        name.Equals("Original", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Extracted", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("ReplacementAudio", StringComparison.OrdinalIgnoreCase);
 
     // Rebuild the expected bytes independently from the original. Carry an edit across buffer boundaries.
     internal static async Task<(int Changed, string Original, string Expected)> VerifyBytesAsync(

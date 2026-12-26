@@ -11,6 +11,9 @@ const string usage = """
                                [--intro <source-id>] [--media-root <directory>] [--json]
            Reprise.Cli patch <bank> <source-id> <audio-file> (--dry-run | --output <new.bnk>)
                             [--intro <source-id> [--loop-full]] [--media-root <directory>] [--json]
+           Reprise.Cli convert <bank> <source-id> <audio-file> --output <new-directory>
+                              --ffmpeg <executable> --wwise-console <executable>
+                              [--intro <source-id> [--loop-full]] [--media-root <directory>] [--json]
     """;
 if (args is ["--help"] or ["-h"])
 {
@@ -18,8 +21,9 @@ if (args is ["--help"] or ["-h"])
     return 0;
 }
 uint sourceId = 0;
-if (args is not ["inspect" or "wem" or "audio" or "simulate" or "patch", _, ..] || !IsPath(args[1]) ||
-    (args[0] is "simulate" or "patch" && (args.Length < 4 || !IsId(args[2], out sourceId) || !IsPath(args[3]))))
+bool usesAudio = args.Length > 0 && args[0] is "simulate" or "patch" or "convert";
+if (args is not ["inspect" or "wem" or "audio" or "simulate" or "patch" or "convert", _, ..] || !IsPath(args[1]) ||
+    (usesAudio && (args.Length < 4 || !IsId(args[2], out sourceId) || !IsPath(args[3]))))
 {
     Console.Error.WriteLine(usage);
     return 2;
@@ -30,16 +34,19 @@ uint? introId = null;
 var flags = new HashSet<string>();
 string? mediaRoot = null;
 string? destination = null;
-for (int i = command is "simulate" or "patch" ? 4 : 2; i < args.Length; i++)
+string? ffmpeg = null, console = null;
+for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
 {
     string flag = args[i];
     bool allowed = flag switch
     {
         "--json" => true,
         "--music" or "--media" => command == "inspect",
-        "--media-root" => command is "inspect" or "simulate" or "patch",
-        "--intro" => command is "simulate" or "patch",
-        "--output" or "--dry-run" or "--loop-full" => command == "patch",
+        "--media-root" => command == "inspect" || usesAudio,
+        "--intro" => usesAudio,
+        "--output" or "--loop-full" => command is "patch" or "convert",
+        "--dry-run" => command == "patch",
+        "--ffmpeg" or "--wwise-console" => command == "convert",
         _ => false
     };
     if (!flags.Add(flag) || !allowed)
@@ -56,22 +63,26 @@ for (int i = command is "simulate" or "patch" ? 4 : 2; i < args.Length; i++)
         }
         introId = id;
     }
-    if (flag is "--media-root" or "--output")
+    if (flag is "--media-root" or "--output" or "--ffmpeg" or "--wwise-console")
     {
         if (++i >= args.Length || !IsPath(args[i]))
         {
             Console.Error.WriteLine(usage);
             return 2;
         }
-        if (flag == "--output")
-            destination = args[i];
-        else
-            mediaRoot = args[i];
+        switch (flag)
+        {
+            case "--output": destination = args[i]; break;
+            case "--ffmpeg": ffmpeg = args[i]; break;
+            case "--wwise-console": console = args[i]; break;
+            default: mediaRoot = args[i]; break;
+        }
     }
 }
 
-if (command == "patch" && (flags.Contains("--dry-run") == (destination != null) ||
-    (flags.Contains("--loop-full") && introId == null)))
+if ((command == "patch" && flags.Contains("--dry-run") == (destination != null)) ||
+    (command == "convert" && (destination == null || ffmpeg == null || console == null)) ||
+    (flags.Contains("--loop-full") && introId == null))
 {
     Console.Error.WriteLine(usage);
     return 2;
@@ -95,7 +106,14 @@ int exitCode = 0;
 try
 {
     output?.WriteStartArray();
-    if (command == "patch")
+    if (command == "convert")
+    {
+        var request = new ConversionRequest(args[1], sourceId, args[3], destination!, ffmpeg!, console!,
+            introId, flags.Contains("--loop-full"), mediaRoot);
+        var report = await ReplacementConverter.ConvertAsync(request, cancellation.Token);
+        await WriteReport(report, PrintConversion, false);
+    }
+    else if (command == "patch")
     {
         var request = new BankPatchRequest(args[1], sourceId, args[3], destination, introId,
             flags.Contains("--loop-full"), mediaRoot);
@@ -134,7 +152,7 @@ catch (OperationCanceledException)
 }
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
 {
-    if (command == "patch" && output != null)
+    if (command is "patch" or "convert" && output != null)
         JsonSerializer.Serialize(output, new { hasErrors = true, error = ex.Message }, options);
     Console.Error.WriteLine($"Cannot {command} {args[1]}: {ex.Message}");
     exitCode = 1;
@@ -148,6 +166,17 @@ return exitCode;
 static bool IsPath(string path) => !string.IsNullOrWhiteSpace(path) && !path.StartsWith("--", StringComparison.Ordinal);
 static bool IsId(string value, out uint id) =>
     uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id != 0;
+
+static void PrintConversion(ConversionReport report)
+{
+    Console.WriteLine($"Verified conversion: {report.OutputDirectory}");
+    Console.WriteLine($"  {report.FormatBasis}");
+    Console.WriteLine($"  PCM {report.Pcm.SampleRateHz} Hz  {report.Pcm.Channels} ch  {report.Pcm.SampleCount} frames");
+    foreach (var part in report.Parts)
+        Console.WriteLine($"  {part.Path}  [{part.StartFrame}, {part.EndFrameExclusive})  " +
+            $"{part.Metadata.DurationMs:0.######} ms  {part.Size} bytes  SHA-256 {part.Sha256}");
+    PrintPatch(report.Bank);
+}
 
 static void PrintPatch(BankPatchReport report)
 {

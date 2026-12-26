@@ -1,6 +1,6 @@
 # Omega Strikers — SoundBank evidence
 
-**Offline findings only.** The extracted music bank stores clip lengths, segment lengths and markers separately. These values can differ for the same piece of music. Phase 5 verifies timing edits in separate copies. The cause of the reported cutoffs and silence remains unverified. In-game playback has not been tested.
+**Offline findings only.** The extracted music bank stores clip lengths, segment lengths and markers separately. These values can differ for the same piece of music. Phase 6 verifies separate copies with newly encoded media. The cause of the reported cutoffs and silence remains unverified. In-game playback has not been tested.
 
 ## Scope and method
 
@@ -188,6 +188,41 @@ The original theme WEM is still missing from the numeric lookup. These
 copies leave all media and the BKHD hash unchanged. Whether the game accepts
 the bank, follows the proposed loop and plays through the split seamlessly
 remains unknown.
+
+## Phase 6 Round One conversion
+
+The [converter](audio-conversion.md) used the original intro's stereo
+48 kHz format for both parts. The theme format remains an assumption
+because the original numeric WEM is missing. FFmpeg 9.1 decoded each
+replacement once per export. WwiseConsole 2024.1.5.8803 encoded both
+sections with the Windows Vorbis Quality High preset.
+
+| Input | Loop tested | Intro frames | Theme frames | Theme duration (ms) |
+| --- | --- | ---: | ---: | ---: |
+| WAV | Theme only and full song | 644,800 | 8,672,765 | 180,682.604167 |
+| MP3 | Full song | 644,800 | 8,672,765 | 180,682.604167 |
+| Ogg Vorbis | Full song | 644,800 | 8,702,997 | 181,312.437500 |
+
+The WAV converts to 9,317,565 frames, about 0.019 ms longer than the
+Phase 5 estimate. The new timing fields reflect the measured frame count.
+The WAV intro and theme WEMs occupy 204,152 and 3,186,857 bytes respectively.
+The reference dump identifies the source sizes at 7620 and 7384 as
+`uInMemoryMediaSize`. The 15 matched originals all agree with the full
+file length. Phase 6 sets these two fields to the generated lengths.
+
+Each export retained 45 routes and both generated media matched the
+reparsed bank. An independent wwiser comparison checked 7,411 fields per
+copy. Only the two sizes, three theme timing values and optional two loop
+counts changed. The two WAV exports contain byte-identical WEMs, with
+bank differences only at 8017 and 8077. vgmstream-cli decoded all eight
+WEMs to stereo 48 kHz PCM16 using `-i -p -W 1`. Counting the emitted
+payload bytes confirmed the frame counts above. This check is separate
+from Reprise's built-in metadata verification.
+
+The original intro data starts at offset 152 and the generated WAV-based
+intro data starts at 118. Decoding both layouts offline leaves engine
+compatibility unresolved. The original BKHD hash field is still present.
+No asset was installed, packaged or tested in the game.
 
 ## Interpretation and next test
 

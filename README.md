@@ -2,10 +2,10 @@
 A Wwise audio bank manager for video game modding.
 
 Reprise is an independent, open-source project aimed at making music replacement
-accessible while preserving looping and interactive playback. Phase 5 adds an
-**experimental SoundBank writer** alongside the read-only inspection and
-simulation commands. It creates separate copies for offline timing tests.
-Audio conversion, playback, deployment and the Avalonia interface are planned.
+accessible while preserving looping and interactive playback. Phase 6 adds
+**experimental replacement audio conversion**. Reprise can create a new
+bank copy and matching Vorbis WEMs for offline testing. Playback, deployment
+and the Avalonia interface are planned.
 
 ## Build and test
 
@@ -27,8 +27,9 @@ $env:DOTNET_ROOT = (Resolve-Path .\.dotnet).Path
 $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
 ```
 
-Core and CLI use only .NET libraries. Tests generate their own temporary data.
-Game assets and external inspection tools are optional. This development build
+Core and CLI use only .NET libraries. The `convert` command additionally runs
+local FFmpeg and WwiseConsole executables. Builds and synthetic tests need
+neither tool nor game assets. This development build
 requires .NET. A self-contained portable release and clean-machine verification
 are future work.
 
@@ -145,6 +146,24 @@ out of the game installation.** They contain timing edits only. WEM audio,
 media byte sizes and the BKHD hash field remain unchanged. See the
 [writer guide](docs/bank-writer.md) for supported layouts and verification.
 
+## Convert replacement audio and generate WEMs
+
+Use a supported bank, one WAV, MP3 or Ogg Vorbis file and a new output
+directory. Provide the paths to trusted local executables. The example
+uses the default Round One loop. Add `--loop-full` to repeat the entire
+song or omit `--intro` to replace just one source.
+
+```powershell
+$tools = @('--ffmpeg', 'path/to/ffmpeg.exe', '--wwise-console', 'path/to/WwiseConsole.exe')
+dotnet run --project src/Reprise.Cli -- convert "path/to/mus.bnk" 423360369 "path/to/song.wav" --intro 128186285 --media-root "path/to/extracted" @tools --output "path/to/TestOutput/round-one" --json
+dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/round-one/mus.bnk" --media
+```
+
+Reprise checks the generated WEMs and updates the bank copy using measured
+frame counts and applicable media byte sizes. **Use these files offline.**
+Game packaging and playback remain unverified. See the
+[conversion guide](docs/audio-conversion.md) for requirements and limits.
+
 ## Planned desktop settings
 
 The [game-specific settings plan](docs/game-specific-settings.md) covers
@@ -159,7 +178,7 @@ In-game playback, timing behavior and compatibility with other builds remain
 unverified. See the [format notes](docs/soundbank-inspection.md) and
 [Omega Strikers investigation](docs/omega-strikers.md).
 
-- `src/Reprise.Core` contains inspection, timing simulation and bank writing.
+- `src/Reprise.Core` handles inspection, simulation, conversion and bank writing.
 - `src/Reprise.Cli` formats text and JSON reports.
 - `tests/Reprise.Core.Tests` contains xUnit tests and synthetic fixtures.
 

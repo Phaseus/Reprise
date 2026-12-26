@@ -4,18 +4,25 @@ using System.Text.Json.Serialization;
 namespace Reprise.Core;
 
 [JsonConverter(typeof(JsonStringEnumConverter<BankField>))]
-public enum BankField { ClipSourceDurationMs, SegmentDurationMs, ExitPositionMs, PlaylistLoop }
+public enum BankField { ClipSourceDurationMs, SegmentDurationMs, ExitPositionMs, PlaylistLoop, InMemoryMediaSize }
 
 /// <summary>One fixed-width v145 field. Offset is absolute from the start of the bank.</summary>
 public sealed record BankEdit(BankField Field, uint ObjectId, uint? ItemId, long Offset,
     double Before, double After)
 {
-    public int Width => Field == BankField.PlaylistLoop ? sizeof(short) : sizeof(double);
+    public int Width => Field switch
+    {
+        BankField.PlaylistLoop => sizeof(short),
+        BankField.InMemoryMediaSize => sizeof(uint),
+        _ => sizeof(double)
+    };
 
     internal void Encode(Span<byte> destination, double value)
     {
         if (Field == BankField.PlaylistLoop)
             BinaryPrimitives.WriteInt16LittleEndian(destination, checked((short)value));
+        else if (Field == BankField.InMemoryMediaSize)
+            BinaryPrimitives.WriteUInt32LittleEndian(destination, checked((uint)value));
         else
             BinaryPrimitives.WriteDoubleLittleEndian(destination, value);
     }
@@ -27,8 +34,11 @@ internal static class BankPatchPlan
     private const int ClipDurationOffset = 3 * sizeof(uint) + 3 * sizeof(double);
     private const int MarkerPositionOffset = sizeof(uint);
     private const int PlaylistLoopOffset = 4 * sizeof(uint);
+    // v145 track source: codec plug-in, stream type, media ID, in-memory byte count.
+    private const int MediaSizeOffset = sizeof(uint) + sizeof(byte) + sizeof(uint);
 
-    internal static BankEdit[] Create(BankReport bank, SimulationReport preview, bool repeatFullSong)
+    internal static BankEdit[] Create(BankReport bank, SimulationReport preview, bool repeatFullSong,
+        IReadOnlyDictionary<uint, uint>? encodedSizes = null)
     {
         if (bank.HasErrors || bank.Version != 145 || bank.Music == null || preview.Main == null)
             throw new InvalidDataException("A successfully inspected little-endian v145 music bank is required.");
@@ -39,10 +49,10 @@ internal static class BankPatchPlan
             throw new InvalidDataException("Some HIRC objects were not fully resolved. Cannot exclude shared references.");
 
         var edits = new List<BankEdit>();
-        AddPart(bank, preview.Main, edits);
+        AddPart(bank, preview.Main, edits, encodedSizes);
         if (preview.Intro != null)
         {
-            AddPart(bank, preview.Intro, edits);
+            AddPart(bank, preview.Intro, edits, encodedSizes);
             var pair = preview.Sequence ?? throw new InvalidDataException("Missing validated playlist sequence.");
             var playlist = music.Nodes.Single(n => n.Id == pair.PlaylistId);
             CheckParent(music, playlist);
@@ -75,7 +85,8 @@ internal static class BankPatchPlan
         return ordered.Where(e => e.Before != e.After).ToArray();
     }
 
-    private static void AddPart(BankReport bank, PartPreview part, List<BankEdit> edits)
+    private static void AddPart(BankReport bank, PartPreview part, List<BankEdit> edits,
+        IReadOnlyDictionary<uint, uint>? encodedSizes)
     {
         var proposed = part.Proposed ?? throw new InvalidDataException(
             $"Cannot change source {part.SourceId}. {part.ProposalBlocked}");
@@ -100,6 +111,14 @@ internal static class BankPatchPlan
             timing.CueSpanMs is not > 0 || proposed.SourceDurationMs <= 0)
             throw new InvalidDataException($"Source {part.SourceId} has an empty original or proposed playback interval.");
 
+        var source = bank.Sources.Single(s => s.TrackId == track.Id);
+        if (encodedSizes != null && source.StreamType == 0 && source.InMemorySize != 0)
+        {
+            if (!encodedSizes.TryGetValue(source.SourceId, out uint size) || size == 0)
+                throw new InvalidDataException($"Missing encoded size for source {source.SourceId}.");
+            edits.Add(new(BankField.InMemoryMediaSize, track.Id, source.SourceId,
+                source.Offset + MediaSizeOffset, source.InMemorySize, size));
+        }
         edits.Add(new(BankField.ClipSourceDurationMs, track.Id, null, clip.Offset + ClipDurationOffset,
             clip.SourceDurationMs, proposed.SourceDurationMs));
         edits.Add(new(BankField.SegmentDurationMs, segment.Id, null, timing.DurationOffset,
@@ -131,6 +150,12 @@ internal static class BankPatchPlan
 
         foreach (var edit in edits)
         {
+            if (edit.Field == BankField.InMemoryMediaSize)
+            {
+                var source = copy.Sources.Single(s => s.TrackId == edit.ObjectId && s.SourceId == edit.ItemId);
+                RequireField(edit, source.Offset + MediaSizeOffset, source.InMemorySize);
+                continue;
+            }
             if (edit.Field == BankField.ClipSourceDurationMs)
             {
                 var clip = copy.Clips.Single(c => c.TrackId == edit.ObjectId);

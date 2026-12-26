@@ -1,0 +1,93 @@
+# Phase 6 replacement conversion
+
+`convert` creates a new folder containing a copy of one v145 SoundBank and
+one or two loose Vorbis WEMs named by source ID. This is an **offline test
+set**. Keep it outside the installation. Packaging, game loading, the BKHD
+hash and seamless playback remain unverified.
+
+## Run a conversion
+
+Use Windows x64, the .NET 10 SDK and trusted local executables. The tested
+tools are FFmpeg 9.1 and WwiseConsole 2024.1.5.8803 with its Windows factory
+conversion presets. No tools are bundled or downloaded. Supply the exact
+executable paths. Reprise never opens an existing authoring project.
+
+From the repository root in PowerShell, set the paths to your own files.
+Create the parent test folder first. Leave the individual export names free.
+
+```powershell
+$tools = @('--ffmpeg', 'path/to/ffmpeg.exe', '--wwise-console', 'path/to/WwiseConsole.exe')
+$pair = @('convert', 'path/to/mus.bnk', '423360369', 'path/to/song.wav',
+          '--intro', '128186285', '--media-root', 'path/to/extracted')
+dotnet run --project src/Reprise.Cli -- @pair @tools --output "path/to/TestOutput/theme-only"
+dotnet run --project src/Reprise.Cli -- @pair @tools --output "path/to/TestOutput/full-song" --loop-full --json
+dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/full-song/mus.bnk" --media
+```
+
+- Supply the whole song for a pair. Both settings split at the original
+  intro duration. Default playback order is Intro → Theme → Theme. With
+  `--loop-full` the requested order is Intro → Theme → Intro → Theme.
+  Playlist counts control the intended repeat. The WEM audio is the same.
+- For one source, omit `--intro` and `--loop-full` and supply only its audio.
+- Set `--media-root` to the extracted original media tree. Without it,
+  discovery starts in the bank's directory. Keep previous exports outside
+  this tree to avoid ambiguous IDs.
+- `--json` returns a one-element array with input and decoded PCM metadata,
+  the format choice, frame ranges, file sizes, SHA-256 digests and a nested
+  bank edit report. Keep reports containing paths private. The normal CLI
+  exit codes apply. Check warnings even on success.
+- `patch --dry-run` remains a timing estimate based on the input. Actual
+  resampling and encoded file sizes are only known during conversion.
+
+## Conversion and validation
+
+1. Apply the [bank writer checks](bank-writer.md#eligibility-and-verification)
+   and require Vorbis track sources. Reject sample loops in matched media.
+   Use the matched original's channel count and sample rate for the entire
+   song. Two different matched formats block conversion. A single match
+   supplies both parts. With no match, use the replacement's format and
+   report the assumption. Missing WEMs still require a resolved bank route.
+2. Decode MP3, Ogg Vorbis or WAV once with FFmpeg into interleaved signed
+   PCM16. Only mono and stereo between 8 and 192 kHz are accepted. The
+   planned PCM size is limited to 2 GiB. Allow disk space for both the PCM
+   and the split WAVs, the temporary project and encoded output.
+3. Count complete frames from bytes divided by twice the channel count.
+   Compare with the input frame count times the rate ratio, rounded to
+   nearest frame. Resampling permits one frame of rounding difference.
+   Without resampling the count must match exactly. The measured count
+   drives the bank edit and split. No silence is appended or trimmed.
+4. Write and inspect PCM16 WAV ranges [0, split) and [split, end) in one
+   forward pass. The split rounds the intro duration in milliseconds times
+   output Hz divided by 1000 to the nearest frame, ties up. Both parts
+   must be nonempty. Single replacements use [0, end).
+5. Run WwiseConsole `create-new-project` and `convert-external-source`
+   with the Windows platform and **Vorbis Quality High** preset in a
+   temporary directory. Require `Windows/<source-id>.wem` for every part.
+   Validate RIFF framing, supported Vorbis layout, rate, channels, exact
+   frame count and absence of a sample loop. Reprise checks metadata.
+   Independent decoding is a separate [development check](omega-strikers.md#phase-6-round-one-conversion).
+6. Update clip, segment and final marker timing using the measured frames.
+   For v145 stream type 0 with a nonzero in-memory size, the unsigned
+   32-bit field nine bytes into the track source becomes the complete WEM
+   file length in bytes. The preceding fields are the four-byte codec ID,
+   one-byte stream type and four-byte media ID. Zero size fields and
+   streaming sizes stay unchanged. The evidence is specific to the
+   [inspected bank](omega-strikers.md#phase-6-round-one-conversion).
+7. Verify the proposed bytes and reparse the bank. Reinspect the new bank
+   against only the generated WEMs and require each target to match.
+   Unrelated media are absent from this folder by design. Remove working
+   files before moving the staged directory to its final name. Existing
+   paths, protected source folders and directory links are refused.
+   Failure or cancellation triggers staging cleanup. A process crash can
+   leave a temporary directory ending in `.tmp`.
+
+## Tooling and distribution
+
+Building, inspecting and running synthetic tests do not need either tool.
+Conversion launches external processes through explicit argument lists
+with no shell. Versions, available presets and output layout may differ on
+other installations. Review [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html)
+for the specific build and the applicable Audiokinetic terms before any
+redistribution decision. This implementation grants no redistribution
+rights and adds no binary dependencies to the repository. A portable
+end-user encoding workflow remains open.
