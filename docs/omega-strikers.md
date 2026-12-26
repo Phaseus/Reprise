@@ -1,0 +1,68 @@
+# Omega Strikers — Phase 1 evidence
+
+**Static inspection only.** The extracted music bank stores clip lengths, segment lengths and markers separately. These values can differ for the same piece of music. The cause of the reported cutoffs and silence remains unverified. No game, audio playback or modification test ran.
+
+## Scope and method
+
+The two available banks report generator version 145 and project ID 10979. Findings apply to this extraction only. Byte offsets below are decimal from the beginning of `mus.bnk`. File sizes and short SHA-256 prefixes identify the samples.
+
+| Bank | Bytes | SHA-256 prefix | Bank ID | Chunks in file order | HIRC objects |
+| --- | ---: | --- | ---: | --- | ---: |
+| `Init.bnk` | 7,818 | `230d093425a2` | 1355168291 | BKHD, INIT, STMG, HIRC, ENVS, PLAT | 62 |
+| `mus.bnk` | 20,681 | `e9b18fc6d151` | 712897226 | BKHD, HIRC | 129 |
+
+[wwiser](https://github.com/bnnm/wwiser) v20260808 provided the field names and object hierarchy via its XML dump. Direct little-endian reads at the reported offsets confirmed the numeric references and timing values below. [vgmstream-cli](https://github.com/vgmstream/vgmstream) r2168-73-gcd98dc33 in metadata-only mode (`-m -I`) supplied sample counts and rates. Both bank hashes matched before and after inspection. These are development observations beyond the Phase 1 CLI's object inventory. The tools, dumps and game data are outside the repository.
+
+## Observed links in the music bank
+
+1. Event **712897226** at ID offset 20668 lists Play **862354897** and Seek **588416214** at 20673 and 20677. Both target music switch container **391551614** at 20609 and 20641. The bank ID, event ID and switch group ID happen to share the same number. Their roles remain distinct.
+2. The switch has 36 children comprising 35 music random/sequence containers (playlists) and one direct segment. Its decision tree maps 37 keys to 37 distinct targets. One target, **616159328** at 20314, has no matching HIRC object in either bank. Its meaning is unresolved.
+3. The playlists reference 44 segments. Their nonzero playlist segment IDs match their child lists, and each child's parent ID points back. Segment **797692208** points directly to the switch. Each of the 45 segments has one track with a matching parent reference. Each track has one source and one clip referring to the same source ID.
+4. None of the 45 distinct source IDs can be located through a DIDX/DATA pair in these banks. All 45 source records have stream type zero, labeled `Data/bnk` by wwiser. Among 2,223 extracted WEMs, **15** filenames match a source ID. All 15 file sizes match the corresponding in-memory media sizes. The other 30 IDs have no numeric filename match in this extraction. Packaging, loading and runtime availability remain open questions.
+
+## Example with different source and segment lengths
+
+Switch key **1245246567** at 20322 maps to playlist **95821429** at 20326. The playlist references segment **284276005** at 2416. That segment lists track **395982098** at 2163. Its source and clip both reference media **477004663** at 1979 and 1996.
+
+| Field | Offset | Time in milliseconds, rounded for display |
+| --- | ---: | ---: |
+| Clip play position | 2004 | −555.063282 |
+| Begin trim | 2012 | 555.063282 |
+| End trim | 2020 | 0 |
+| Clip source duration | 2028 | 107493.375 |
+| Segment duration | 2194 | 106938.311718 |
+| First marker | 2210 | 523.204893 |
+| Last marker | 2223 | 100695.652174 |
+
+The matching WEM reports 5,159,682 samples at 48,000 Hz. Computing `samples × 1000 / sampleRateHz` gives 107493.375 ms. The same comparison agrees with the clip source duration within 0.001 ms for all 15 matches, including a 44,100 Hz source. Comparisons use unrounded values with a 0.001 ms tolerance to exclude floating-point noise.
+
+Across all 45 segments, 18 segment durations differ from the corresponding clip source duration. Each segment has two ordered markers. Two first markers occur after zero and 18 final markers precede the segment end. All 35 playlist source synchronization rules are labeled `ExitMarker`, while the six switch rules are labeled `Immediate`.
+
+## Reprise cross-check and community names
+
+The Phase 1 CLI independently reports the bank IDs, sizes and HIRC counts
+above. It reads 45 track sources and 45 clips. Its clip for track 395982098
+starts at byte 1992 and agrees with all four clip times in the example.
+The event chain, segment timing, markers and transitions above come from
+the separate reference inspection.
+
+The [community WEM ID guide, Music tab](https://docs.google.com/spreadsheets/d/1j8Oh-3xbl9yhFDyw2dRM01wlNAyMZsMWFUWjQUThu4s/edit#gid=44209485)
+identifies its reference version as Omega Strikers 4.3. Comparing both numeric
+ID columns with the 45 source IDs gives **44 matches**, including all 15 with
+local WEM matches. Source **1010671212** has no match in that tab. The guide
+labels **477004663** as *Ice Cream Odyssey (Juno's Theme)*. This is community
+metadata. No listening test confirmed the label, and the game build of the
+extraction has not been established from that spreadsheet.
+
+A future desktop audio browser should let users identify recordings, maintain
+local ID catalogs and share metadata separately from game audio. Keep each
+catalog scoped by game, build, language and ID kind. Preserve the source of
+each label and surface conflicting mappings when importing. Keep community
+data out of the generic parser and check redistribution rights before sharing
+third-party catalogs. Phase 1 has no database, importer or network dependency.
+
+## Interpretation and next test
+
+The first and last markers are plausible entry and exit cues. [Audiokinetic's description of pre-entry and post-exit regions](https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf#page=157) explains why transition settings matter. The bytes alone cannot establish which regions play. Additional variables include the event's relative seek value of approximately 0.95 at 20649 and a playback-speed curve on the switch driven by real-time parameter **238447171**. The actual switch key, parameter values, transition choices and game-issued commands during playback are unknown.
+
+Next, reproduce the reference chain in a version-specific read-only parser with synthetic fixtures. Compare it against the example above. For a later controlled playback study, establish an unmodified baseline for one known switch selection, recording start, seek, loop and transition times across repeat runs. Compare the observed boundaries with the source end, segment end and marker positions. Only in a separately authorized modification phase, vary source length alone in isolated copies and repeat with the same game state. Preserve all original files.

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Reprise.Cli/Reprise.Cli.csproj" />
+    <Project Path="src/Reprise.Core/Reprise.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Reprise.Core.Tests/Reprise.Core.Tests.csproj" />
+  </Folder>
+</Solution>
