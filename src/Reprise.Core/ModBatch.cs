@@ -1,0 +1,120 @@
+using System.Security.Cryptography;
+
+namespace Reprise.Core;
+
+public sealed record ModSettings(string Bank, string Assets, string Ffmpeg, string Console, string Vgmstream);
+
+public static class ModBatch
+{
+    public static Task ExportAsync(ModSettings settings, IReadOnlyList<SongEdit> songs, string package,
+        IProgress<string>? progress, CancellationToken token) =>
+        ExportAsync(settings, songs, package, progress, token, OmegaStrikersPackage.OriginalSha256,
+            new AudioConversionTools(settings.Ffmpeg, settings.Console));
+
+    internal static async Task ExportAsync(ModSettings settings, IReadOnlyList<SongEdit> songs, string package,
+        IProgress<string>? progress, CancellationToken token, string referenceHash, IAudioConversionTools tools)
+    {
+        ModProject.ValidateSet(songs);
+        string output = Path.GetFullPath(package);
+        string project = Path.ChangeExtension(output, ".reprise");
+        OmegaStrikersPackage.CheckDestination(output, "");
+        SoundBankWriter.CheckNewDestination(project);
+        await using var original = File.OpenRead(settings.Bank);
+        if (Convert.ToHexString(await SHA256.HashDataAsync(original, token)) != referenceHash)
+            throw new InvalidDataException("The selected game needs the supported original mus.bnk.");
+        var bank = SoundBankInspector.InspectFile(original.Name, token, true);
+        if (bank.HasErrors || bank.Music == null) throw new InvalidDataException("Invalid original music bank.");
+
+        var work = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(output)!, $".reprise-{Guid.NewGuid():N}.tmp"));
+        try
+        {
+            var snapshots = new List<SongEdit>();
+            var packages = new List<string>();
+            foreach (var song in songs)
+            {
+                token.ThrowIfCancellationRequested();
+                progress?.Report($"Converting {packages.Count + 1} of {songs.Count}   ·   WEM {song.Id}");
+                try
+                {
+                    string stem = Path.Combine(work.FullName, song.Id.ToString());
+                    string source;
+                    if (song.OriginalIntroPath != null || song.AudioPath.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
+                    {
+                        source = stem + ".wav";
+                        await DecodeAsync(settings, song.AudioPath, song.OriginalIntroPath, source, token);
+                    }
+                    else
+                    {
+                        source = stem + Path.GetExtension(song.AudioPath);
+                        await using var input = File.OpenRead(song.AudioPath);
+                        await using var snapshot = new FileStream(source, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                        await input.CopyToAsync(snapshot, token);
+                    }
+                    var info = ReplacementAudioInspector.InspectFile(source, token).Metadata ??
+                        throw new InvalidDataException("Invalid replacement audio.");
+                    foreach (var loop in song.Loops) loop.Validate(checked((int)info.SampleCount));
+                    var selected = song.Selected;
+                    if (selected == null && song.IntroId == null && IntroPlaylist.Supports(bank, song.Id))
+                    {
+                        var route = bank.Music.Routes.Single(r => r.SourceId == song.Id);
+                        if (bank.Music.Tracks.Single(t => t.Id == route.TrackId).Automations.Count > 0)
+                            selected = new("Full track", 0, checked((int)info.SampleCount), RepeatMode.Continuous);
+                    }
+                    bool full = song.IntroId != null && (selected == null ? song.RepeatFull : selected.ReturnFrame == 0);
+                    var request = new ConversionRequest(settings.Bank, song.Id, source, stem, settings.Ffmpeg,
+                        settings.Console, song.IntroId, full, settings.Assets, selected, song.Fades);
+                    var converted = await ReplacementConverter.ConvertAsync(request, tools, token);
+                    string part = stem + ".pak";
+                    await OmegaStrikersPackage.CreateAsync(stem, settings.Bank, part, referenceHash, token, converted);
+                    packages.Add(part);
+                    snapshots.Add(song with { AudioPath = source, OriginalIntroPath = null });
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    throw new InvalidDataException($"WEM {song.Id} — {ex.Message}", ex);
+                }
+            }
+            progress?.Report("Verifying combined bank and project…");
+            string staged = packages[0];
+            if (packages.Count > 1)
+            {
+                staged = Path.Combine(work.FullName, "combined.pak");
+                using var session = await MusicReconciler.OpenAsync(settings.Bank, packages, referenceHash, token);
+                // Full-song repeat links the intro and theme. Select both from the same package.
+                var choices = session.Options.ToDictionary(option => option.Id, option => option.Package);
+                await session.WriteAsync(staged, choices, token);
+            }
+            string hash = await ModProject.HashAsync(staged, token);
+            string saved = Path.Combine(work.FullName, "edit.reprise");
+            await ModProject.WriteAsync(saved, referenceHash, hash, snapshots, token);
+            await ModProject.ReadAsync(saved, referenceHash, hash, null, token);
+            token.ThrowIfCancellationRequested();
+            // Publish the complete, independently usable project first. A destination race must
+            // never overwrite another user's Pak or leave a partial playable file.
+            File.Move(saved, project, false);
+            try { File.Move(staged, output, false); }
+            catch (IOException ex)
+            {
+                throw new IOException($"Project saved at {project}. Could not publish the Pak. {ex.Message}", ex);
+            }
+        }
+        finally { work.Delete(true); }
+    }
+
+    internal static async Task<(int Split, int End)> DecodeAsync(ModSettings settings, string main,
+        string? intro, string output, CancellationToken token)
+    {
+        Task<PreviewAudio> Load(string path) => PreviewAudio.LoadAsync(path, settings.Ffmpeg, settings.Vgmstream, token);
+        var audio = await Load(main);
+        var opening = intro == null ? null : await Load(intro);
+        if (opening != null && (opening.Rate != audio.Rate || opening.Channels != audio.Channels))
+            throw new InvalidDataException("The intro and theme have different audio formats.");
+        int size = checked(audio.Pcm.Length + (opening?.Pcm.Length ?? 0));
+        if (size > 192 * 1024 * 1024) throw new InvalidDataException("This song exceeds the preview size limit.");
+        await using var wave = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        ConversionPcm.WriteHeader(wave, audio.Channels, audio.Rate, (uint)size);
+        if (opening != null) await wave.WriteAsync(opening.Pcm, token);
+        await wave.WriteAsync(audio.Pcm, token);
+        return (opening?.Frames ?? 0, size / audio.FrameBytes);
+    }
+}

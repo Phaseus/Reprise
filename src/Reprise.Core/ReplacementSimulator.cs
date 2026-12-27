@@ -244,9 +244,18 @@ public static class ReplacementSimulator
             new(group.ItemId, group.Loop, 0), new(intro.ItemId, intro.Loop, 1), new(theme.ItemId, theme.Loop, 1));
     }
 
+    // Nao's theme and Kai's intro end 0.008 and 0.013 ms before the segment boundary.
+    // Accept less than one 48 kHz reference frame of post-exit time. Compare keeps
+    // the exact cue margin by shifting both positions by the same duration delta.
+    private const double ExitMarginLimitMs = 1000d / 48000;
+
     private static bool FullSpan(Target target) =>
-        target.Clip is { PlayAtMs: 0, BeginTrimMs: 0, EndTrimMs: 0 } &&
-        target.Segment.Timing is { Markers.Count: 2, EntryCandidateMs: 0 } timing &&
-        timing.ExitCandidateMs == timing.DurationMs &&
-        Math.Abs(target.Route.SourceDurationMs - timing.DurationMs) <= MediaInspector.DurationToleranceMs;
+        FullSpan(target.Clip, target.Segment.Timing, target.Route.SourceDurationMs);
+
+    internal static bool FullSpan(MusicClip clip, SegmentTiming? segment, double durationMs) =>
+        clip is { PlayAtMs: 0, BeginTrimMs: 0, EndTrimMs: 0 } &&
+        segment is { Markers.Count: 2, EntryCandidateMs: 0 } timing &&
+        timing.ExitCandidateMs is double exit && exit > 0 &&
+        timing.DurationMs - exit is >= 0 and < ExitMarginLimitMs &&
+        Math.Abs(durationMs - timing.DurationMs) <= MediaInspector.DurationToleranceMs;
 }

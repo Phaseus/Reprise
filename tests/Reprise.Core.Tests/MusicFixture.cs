@@ -163,7 +163,7 @@ internal static class MusicFixture
     }
 
     internal static byte[] Pair(short themeLoop = 0, bool seamless = true, byte streamType = 2,
-        bool repeatedPlay = false, uint memorySize = 0)
+        bool repeatedPlay = false, uint memorySize = 0, double themeExit = 500)
     {
         byte[] LeafTrack(uint id, uint parent, uint source, double duration) => Item(11, id, Bytes(w =>
         {
@@ -196,7 +196,7 @@ internal static class MusicFixture
         var start = repeatedPlay ? Event(20, 20) : Event(20);
         return [.. Header(), .. Objects(start, Action(), Switch(), sequence,
             Segment(100.125, 100.125, entry: 0), LeafTrack(123, 50, 57, 100.125),
-            Segment(500, 500, id: 51, track: 124, entry: 0), LeafTrack(124, 51, 58, 500))];
+            Segment(500, themeExit, id: 51, track: 124, entry: 0), LeafTrack(124, 51, 58, 500))];
     }
 
     internal static byte[] Playlist(uint childCount = 1, bool transitionObject = false) => Item(13, 40, Bytes(w =>

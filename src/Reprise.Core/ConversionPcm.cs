@@ -24,6 +24,24 @@ internal static class ConversionPcm
         return new("PCM16", channels, rate, frames, "Measured decoded PCM frames", 16);
     }
 
+    internal static void WriteHeader(Stream wave, int channels, int rate, uint bytes)
+    {
+        int stride = channels * sizeof(short);
+        using var writer = new BinaryWriter(wave, System.Text.Encoding.ASCII, leaveOpen: true);
+        writer.Write("RIFF"u8);
+        writer.Write(checked(36u + bytes));
+        writer.Write("WAVEfmt "u8);
+        writer.Write(16u);
+        writer.Write((ushort)1); // linear PCM
+        writer.Write((ushort)channels);
+        writer.Write(rate);
+        writer.Write(rate * stride);
+        writer.Write((ushort)stride);
+        writer.Write((ushort)16);
+        writer.Write("data"u8);
+        writer.Write(bytes);
+    }
+
     internal static async Task<string> WritePartAsync(Stream pcm, string work, ReplacementMetadata format,
         PartPreview part, CancellationToken token, AudioFades fades = default)
     {
@@ -37,19 +55,7 @@ internal static class ConversionPcm
         await using (var wave = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
             65536, FileOptions.Asynchronous))
         {
-            using var writer = new BinaryWriter(wave, System.Text.Encoding.ASCII, leaveOpen: true);
-            writer.Write("RIFF"u8);
-            writer.Write(checked(36u + bytes));
-            writer.Write("WAVEfmt "u8);
-            writer.Write(16u);
-            writer.Write((ushort)1); // linear PCM
-            writer.Write((ushort)format.Channels);
-            writer.Write(format.SampleRateHz);
-            writer.Write(format.SampleRateHz * stride);
-            writer.Write((ushort)stride);
-            writer.Write((ushort)16);
-            writer.Write("data"u8);
-            writer.Write(bytes);
+            WriteHeader(wave, format.Channels, format.SampleRateHz, bytes);
 
             byte[] buffer = new byte[65536];
             long remaining = bytes;

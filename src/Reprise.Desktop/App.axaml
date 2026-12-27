@@ -14,6 +14,7 @@
   <Application.Styles>
     <FluentTheme/>
     <Style Selector="Window">
+      <Setter Property="Icon" Value="avares://Reprise.Desktop/Assets/Reprise.png"/>
       <Setter Property="Background" Value="#111219"/><Setter Property="Foreground" Value="#F2F2F9"/>
       <Setter Property="FontFamily" Value="avares://Avalonia.Fonts.Inter/Assets#Inter"/>
     </Style>

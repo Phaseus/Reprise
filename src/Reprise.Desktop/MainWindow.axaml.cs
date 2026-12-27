@@ -135,11 +135,53 @@ public partial class MainWindow : Window
         catch (Exception ex) { Model.Status = ex.Message; }
     }
 
+    private async void OpenMod(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        try
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new()
+            {
+                Title = "Open a Reprise project or music Pak",
+                SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(
+                    AppFolders.FirstFolder(Model.ExportDirectory, AppFolders.Output)),
+                FileTypeFilter = [new("Music mods") { Patterns = ["*.reprise", "*.pak"] }]
+            });
+            if (files.FirstOrDefault()?.TryGetLocalPath() is string path) await LoadImport(path);
+        }
+        catch (Exception ex) { Model.Status = ex.Message; }
+    }
+
+    private Task<bool> ConfirmImport(string titles)
+    {
+        var cancel = new Button { Content = "Keep current edits", IsCancel = true };
+        var replace = new Button { Content = "Replace edits" };
+        var dialog = new Window
+        {
+            Title = "Replace current edits?", Width = 440, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Avalonia.Thickness(20), Spacing = 14,
+                Children =
+                {
+                    new TextBlock { Text = "Opening this mod replaces unsaved edits for these songs.", TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    new ScrollViewer { MaxHeight = 250, Content = new TextBlock { Text = titles, TextWrapping = Avalonia.Media.TextWrapping.Wrap } },
+                    new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10, Children = { cancel, replace } }
+                }
+            }
+        };
+        cancel.Click += (_, _) => dialog.Close(false);
+        replace.Click += (_, _) => dialog.Close(true);
+        return dialog.ShowDialog<bool>(this);
+    }
+
     private Task LoadImport(string path)
     {
         if (Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".ogg" or ".wav")
             return Model.ImportAsync(path);
-        Model.Status = "Drop a WAV, MP3 or Ogg Vorbis file.";
+        if (Path.GetExtension(path).ToLowerInvariant() is ".pak" or ".reprise")
+            return Model.ImportModAsync(path, ConfirmImport);
+        Model.Status = "Drop a WAV, MP3, Ogg Vorbis, Pak or Reprise project file.";
         return Task.CompletedTask;
     }
 
@@ -228,10 +270,18 @@ public partial class MainWindow : Window
         try
         {
             if (Model.Playing) Model.TogglePlay();
-            var dialog = new ExportDialog(Model.ExportDirectory, Model.SuggestedModName);
-            if (await dialog.ShowDialog<string?>(this) is { } name)
-                await Model.ExportAsync(name);
+            var items = Model.ExportItems();
+            var dialog = new ExportDialog(Model.ExportDirectory, Model.SuggestedModName, items: items);
+            if (await dialog.ShowDialog<string?>(this) is not { } name) return;
+            var selected = items.Where(item => dialog.SelectedSongs.Contains(item.Edit)).ToArray();
+            if (await Model.ExportAsync(name, dialog.SelectedSongs) is { } output)
+                await ExportDialog.ShowResultAsync(this, output,
+                    $"Saved one Pak and a private .reprise project. Songs included ({selected.Length})", selected);
         }
-        catch (Exception ex) { Model.Status = ex.Message; }
+        catch (Exception ex)
+        {
+            Model.Status = ex.Message;
+            await ExportDialog.ShowResultAsync(this, null, $"{ex.Message}\n\nYour edits are still open. Review the selection and try again.", []);
+        }
     }
 }

@@ -64,7 +64,10 @@
           </ListBox>
           <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="12,10">
             <Grid RowDefinitions="Auto,Auto" RowSpacing="6">
-              <Button Classes="active" Click="Reconcile" Content="Music Reconciler" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
+              <StackPanel Spacing="6">
+                <Button Click="OpenMod" Content="Open mod" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
+                <Button Classes="active" Click="Reconcile" Content="Music Reconciler" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
+              </StackPanel>
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
               <Button Classes="flat" Click="AddGame" IsEnabled="{Binding !Exporting}"><StackPanel Orientation="Horizontal" Spacing="11"><PathIcon Data="{StaticResource Folder}"/><TextBlock Text="Add game"/></StackPanel></Button>
               <Button Grid.Column="1" Click="Refresh" Classes="flat" ToolTip.Tip="Rescan game audio" AutomationProperties.Name="Rescan game audio" IsEnabled="{Binding !IsWorking}">

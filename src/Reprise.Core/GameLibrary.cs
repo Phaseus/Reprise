@@ -40,6 +40,7 @@ public sealed record LibraryTrack(uint Id, string Title, string? AudioPath, stri
 {
     public bool CanCreateIntro { get; init; }
     public bool HasAutomation { get; init; }
+    public string? PairExportIssue { get; init; }
     public string Label => $"WEM {Id}";
     public string Duration => DurationMs is double ms && ms is >= 0 and < 86400000
         ? $"{(int)(ms / 60000)}:{(int)(ms / 1000) % 60:00}" : "—";
@@ -76,6 +77,7 @@ public sealed record GameLibrary(IReadOnlyList<LibraryTrack> Tracks, IReadOnlyLi
                     var route = group.First();
                     uint? intro = null;
                     double? introMs = null;
+                    string? pairIssue = null;
                     if (configured && profile?.Pairs?.FirstOrDefault(p => p.ThemeId == group.Key) is { } pair &&
                         group.Count() == 1 && route.Steps is [_, var step])
                     {
@@ -87,12 +89,23 @@ public sealed record GameLibrary(IReadOnlyList<LibraryTrack> Tracks, IReadOnlyLi
                         {
                             intro = pair.IntroId;
                             introMs = first[0].SegmentDurationMs;
+                            foreach (var part in new[] { first[0], route })
+                            {
+                                var clip = bank.Clips.Single(c => c.Offset == part.ClipOffset);
+                                var segment = music.Nodes.Single(n => n.Id == part.SegmentId);
+                                if (!ReplacementSimulator.FullSpan(clip, segment.Timing, part.SourceDurationMs) ||
+                                    music.Tracks.Any(t => t.Id == part.TrackId && t.Automations.Count != 0))
+                                {
+                                    pairIssue = $"Preview only. WEM {part.SourceId} has timing or automation that paired export cannot preserve.";
+                                    break;
+                                }
+                            }
                         }
                     }
                     Add(group.Key, path, route.SourceDurationMs, intro, introMs,
                         hash == OmegaStrikersPackage.OriginalSha256 && group.Count() == 1,
                         hash == OmegaStrikersPackage.OriginalSha256 && IntroPlaylist.Supports(bank, group.Key),
-                        music.Tracks.Any(t => t.Id == route.TrackId && t.Automations.Count != 0));
+                        music.Tracks.Any(t => t.Id == route.TrackId && t.Automations.Count != 0), pairIssue);
                 }
             }
         }
@@ -102,7 +115,7 @@ public sealed record GameLibrary(IReadOnlyList<LibraryTrack> Tracks, IReadOnlyLi
                 Add(id, null, null, null, null, false);
         return new(tracks.OrderBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase).ToList(), warnings);
 
-        void Add(uint id, string? bank, double? duration, uint? intro, double? introMs, bool package, bool canCreateIntro = false, bool hasAutomation = false)
+        void Add(uint id, string? bank, double? duration, uint? intro, double? introMs, bool package, bool canCreateIntro = false, bool hasAutomation = false, string? pairIssue = null)
         {
             string title = profile?.Titles.GetValueOrDefault(id) ?? $"Track {id}";
             string? audio = null, issue = null;
@@ -118,7 +131,7 @@ public sealed record GameLibrary(IReadOnlyList<LibraryTrack> Tracks, IReadOnlyLi
             else
                 issue = $"Missing original audio: {id}.wem. Add it under {folder} and rescan game audio.";
             var setName = intro.HasValue ? profile?.Pairs?.FirstOrDefault(p => p.ThemeId == id)?.Name : null;
-            tracks.Add(new(id, title, audio, bank, duration, intro, introMs, package, issue, setName) { CanCreateIntro = canCreateIntro, HasAutomation = hasAutomation });
+            tracks.Add(new(id, title, audio, bank, duration, intro, introMs, package, issue, setName) { CanCreateIntro = canCreateIntro, HasAutomation = hasAutomation, PairExportIssue = pairIssue });
         }
     }
 

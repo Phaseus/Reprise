@@ -25,10 +25,13 @@ public sealed class MusicReconciler : IDisposable
     public static Task<MusicReconciler> OpenAsync(string bank, IEnumerable<string> paths, CancellationToken token = default) =>
         OpenAsync(bank, paths, OmegaStrikersPackage.OriginalSha256, token);
 
-    internal static async Task<MusicReconciler> OpenAsync(string bank, IEnumerable<string> paths, string hash, CancellationToken token)
+    internal string MediaPath(uint id) => sources.Single(s => s.Option.Id == id).Path;
+
+    internal static async Task<MusicReconciler> OpenAsync(string bank, IEnumerable<string> paths, string hash, CancellationToken token,
+        bool importing = false)
     {
         string[] packages = paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).Take(65).ToArray();
-        if (packages.Length is < 2 or > 64 || packages.Any(p => !p.EndsWith(".pak", StringComparison.OrdinalIgnoreCase)))
+        if (packages.Length < (importing ? 1 : 2) || packages.Length > 64 || packages.Any(p => !p.EndsWith(".pak", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("Select 2–64 distinct music Pak files.");
         await using var original = File.OpenRead(bank);
         if (Convert.ToHexString(await SHA256.HashDataAsync(original, token)) != hash)

@@ -96,6 +96,11 @@ The current preview requires the same event, Play action, switch key and
 parent playlist. It checks a continuous sequence with exactly two ordered
 leaves, fixed loop values, no shuffle, untrimmed full-span segments, boundary
 cues and a single wildcard exit-marker rule with zero fade times and offsets.
+The exit cue can precede the segment end by less than one 48 kHz reference
+frame (1000/48000 ms). The supported Omega Strikers bank has gaps of
+about 0.008 ms for Nao's theme and 0.013 ms for Kai's intro. Both the
+exit cue and segment duration move by the same delta to preserve the gap.
+An exit past the segment end remains unsupported.
 Item order comes from the playlist records. The child ID list alone does
 not express playback order. Both timing proposals must be available before
 a paired change can be proposed.

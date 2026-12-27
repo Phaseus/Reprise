@@ -8,25 +8,93 @@ namespace Reprise.Desktop;
 
 internal sealed class ExportDialog : Window
 {
-    public ExportDialog(string directory, string suggestion, bool combined = false)
+    internal static Task ShowResultAsync(Window owner, string? output, string message, IEnumerable<ExportItem> songs)
     {
-        Title = "Export mod";
-        Width = 510;
+        var heading = output == null ? "Export failed" : "Export complete";
+        var close = new Button { Content = "Close", IsDefault = true, IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right };
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(new SelectableTextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        if (output != null)
+            body.Children.Add(new SelectableTextBlock { Text = output, TextWrapping = TextWrapping.Wrap });
+        foreach (var song in songs)
+        {
+            body.Children.Add(new TextBlock { Text = song.Title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = song.Detail, Classes = { "hint" }, TextWrapping = TextWrapping.Wrap });
+        }
+        var dialog = new Window
+        {
+            Title = heading, Width = 600, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(24), Spacing = 16,
+                Children =
+                {
+                    new TextBlock { Text = heading, FontSize = 20, FontWeight = FontWeight.SemiBold },
+                    new ScrollViewer { Content = body, MaxHeight = 380 },
+                    close
+                }
+            }
+        };
+        close.Click += (_, _) => dialog.Close();
+        return dialog.ShowDialog(owner);
+    }
+
+    public SongEdit[] SelectedSongs { get; private set; } = [];
+
+    public ExportDialog(string directory, string suggestion, bool combined = false, IReadOnlyList<ExportItem>? items = null)
+    {
+        Title = items == null ? "Export mod" : "Confirm export";
+        Width = items == null ? 510 : 650;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var name = new TextBox { Text = suggestion, MaxLength = 100 };
         var error = new TextBlock { Foreground = Brush.Parse("#FFA8AC"), TextWrapping = TextWrapping.Wrap };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
-        var export = new Button { Content = "Export mod", Classes = { "primary" }, IsDefault = true };
+        var export = new Button { Content = items == null ? "Export mod" : "Confirm export", Classes = { "primary" }, IsDefault = true };
+        var review = new StackPanel { Spacing = 8, IsVisible = items != null };
+        if (items != null)
+        {
+            var count = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold };
+            var all = new Button { Content = "Select all" };
+            var none = new Button { Content = "Clear" };
+            var rows = new StackPanel { Spacing = 6 };
+            var choices = new Dictionary<CheckBox, SongEdit>();
+            void Update()
+            {
+                SelectedSongs = choices.Where(p => p.Key.IsChecked == true).Select(p => p.Value).ToArray();
+                count.Text = $"Modified songs   ·   {SelectedSongs.Length} of {items.Count} selected";
+                export.IsEnabled = SelectedSongs.Length > 0;
+                error.Text = "";
+            }
+            foreach (var item in items)
+            {
+                var label = new StackPanel { Spacing = 3, MaxWidth = 530 };
+                label.Children.Add(new TextBlock { Text = item.Title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+                label.Children.Add(new TextBlock { Text = item.Detail, Classes = { "hint" }, TextWrapping = TextWrapping.Wrap });
+                var box = new CheckBox { Content = label, IsEnabled = item.Issue == null, IsChecked = item.Issue == null };
+                choices.Add(box, item.Edit);
+                box.IsCheckedChanged += (_, _) => Update();
+                rows.Children.Add(box);
+                if (item.Issue != null)
+                    rows.Children.Add(new TextBlock { Text = item.Issue, Foreground = Brush.Parse("#FFA8AC"), TextWrapping = TextWrapping.Wrap });
+            }
+            all.Click += (_, _) => { foreach (var box in choices.Keys) box.IsChecked = box.IsEnabled; };
+            none.Click += (_, _) => { foreach (var box in choices.Keys) box.IsChecked = false; };
+            review.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { count, all, none } });
+            review.Children.Add(new ScrollViewer { Content = rows, MaxHeight = 300 });
+            Update();
+        }
         Content = new StackPanel
         {
             Margin = new Thickness(24), Spacing = 10,
             Children =
             {
+                review,
                 new TextBlock { Text = "Mod name", FontSize = 18, FontWeight = FontWeight.SemiBold },
                 name,
-                new TextBlock { Text = combined ? $"Save one combined Pak in {directory}" : $"Save the package and conversion folder in {directory}",
+                new TextBlock { Text = combined ? $"Save one combined Pak in {directory}" : $"Save one Pak and a private .reprise project in {directory}. The project includes full source audio for selected songs. Share only the Pak.",
                     Classes = { "hint" }, TextWrapping = TextWrapping.Wrap },
                 error,
                 new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
@@ -40,7 +108,13 @@ internal sealed class ExportDialog : Window
             try
             {
                 string value = name.Text?.Trim() ?? "";
-                OmegaStrikersPackage.ModPaths(directory, value);
+                var paths = OmegaStrikersPackage.ModPaths(directory, value);
+                if (items != null)
+                {
+                    ModProject.ValidateSet(SelectedSongs);
+                    if (Path.Exists(Path.ChangeExtension(paths.Package, ".reprise")))
+                        throw new IOException("A project with this name exists. Choose another name.");
+                }
                 Close(value);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)

@@ -5,22 +5,32 @@ using Reprise.Core;
 
 namespace Reprise.Desktop;
 
-public sealed class Workspace : INotifyPropertyChanged, IDisposable
+public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
 {
+    private sealed class LoopList : List<LoopRegion>
+    {
+        public int Selection;
+        public int Rate;
+        public int Frames;
+    }
+
     private sealed class Song
     {
         public string? Replacement;
         public bool Full;
+        public bool ThemeOnly;
         public AudioFades Fades;
-        public List<LoopRegion> OriginalLoops { get; } = [];
-        public List<LoopRegion> SetLoops { get; } = [];
-        public List<LoopRegion> ReplacementLoops { get; } = [];
+        public LoopList OriginalLoops { get; } = [];
+        public LoopList SetLoops { get; } = [];
+        public LoopList ReplacementLoops { get; } = [];
+        public bool Modified => Replacement != null || Full || Fades != default ||
+            OriginalLoops.Count != 0 || SetLoops.Count != 0;
     }
 
     private readonly Dictionary<(string Game, LibraryTrack Track), Song> songs = [];
     private readonly Song standalone = new();
     private Song Current => track == null ? standalone : songs[(Game!.Name, track)];
-    private List<LoopRegion> Custom => Replacement ? Current.ReplacementLoops :
+    private LoopList Custom => Replacement ? Current.ReplacementLoops :
         InSet ? Current.SetLoops : Current.OriginalLoops;
     private IReadOnlyList<LibraryTrack> tracks = [];
     private LibraryTrack? track;
@@ -85,7 +95,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     public bool ShowRepeatChoice => ShowPair || CanCreateIntro && IsCustom;
     public string RepeatCaption => IsCustom ? "After B" : $"After the {Title}";
     public bool InSet { get; private set; }
-    private LibraryTrack? Theme => HasPair ? track : track == null ? null :
+    private LibraryTrack? Theme => HasPair ? (Current.ThemeOnly ? null : track) : track == null ? null :
         tracks.FirstOrDefault(t => t.BankPath == track.BankPath && t.IntroId == track.Id);
     public bool CanOpenSet => Theme != null && !InSet;
     private int GameSplit => !InSet || Audio == null ? 0 :
@@ -117,7 +127,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
         if (Current.Fades == fades || fades.InMs is < 0 or > 60000 || fades.OutMs is < 0 or > 60000) return;
         Current.Fades = fades;
         player?.Cursor.SetFades(fades);
-        Changed(nameof(FadeInMs), nameof(FadeOutMs));
+        Changed(nameof(FadeInMs), nameof(FadeOutMs), nameof(CanExport), nameof(ExportHint));
     }
 
     public bool ReplacesAutomation => CanCreateIntro && track?.HasAutomation == true;
@@ -129,10 +139,10 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     public string StartTime => Clock(Region.Start, true);
     public string EndTime => Clock(Region.End, true);
     public int Repeat => (int)Region.Mode;
-    private string? LoopIssue => !HasPair && !CanCreateIntro ? "This track has no supported repeating playlist." :
+    private string? LoopIssue => (!HasPair || Current.ThemeOnly) && track?.CanCreateIntro != true ? "This track has no supported repeating playlist." :
         Region.Mode != RepeatMode.Continuous ? "Choose Continuous for custom loop export." :
         Region.End < 2 ? "Choose a longer loop for export." : null;
-    public string RegionInfo => IsCustom ? (!Replacement || track?.CanPackage != true ? "Preview loop" :
+    public string RegionInfo => IsCustom ? (track?.CanPackage != true || !Replacement && (HasReplacement || HasPair && !InSet) ? "Preview loop" :
         LoopIssue ?? (CanCreateIntro ? "Experimental single WEM   ·   Test the first pass and repeat in game. Audio after B is excluded." :
             Full ? "Repeat from the beginning through B. Audio after B is excluded." :
             "Export plays to B, then repeats A–B. Audio after B is excluded.")) :
@@ -140,11 +150,9 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
         ShowPair ? "Playlist timing   ·   Drag a handle to try a custom loop." :
         "Drag a handle or enter a time to create a preview loop.";
     private bool TooShort => InSet && Audio != null && Audio.Frames <= GameSplit;
-    public bool CanExport => !IsWorking && HasAudio && Replacement && track?.CanPackage == true &&
-        (IsCustom ? LoopIssue == null : !TooShort);
-    public string ExportHint => CanExport ? "Create a new mod package" :
-        IsCustom && LoopIssue != null ? LoopIssue :
-        "Select a replacement on a supported Omega Strikers music bank.";
+    public bool CanExport => !IsWorking && Game != null && tracks.Any(t => songs[(Game.Name, t)].Modified);
+    public string ExportHint => CanExport ? "Review modified songs and choose which to export" :
+        "Import a replacement or edit a song in the game library.";
     private LoopRegion Default { get; set; } = new("Full track", 0, 0, RepeatMode.Off);
 
     public void Initialize()
@@ -239,7 +247,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
         if (Exporting || Game == null || !songs.ContainsKey((Game.Name, item)))
             return Task.CompletedTask;
         track = item;
-        InSet = HasPair && HasReplacement;
+        InSet = HasPair && !Current.ThemeOnly && (HasReplacement || Current.SetLoops.Count > 0 || Current.Full);
         return LoadAsync(Current.Replacement != null);
     }
 
@@ -248,7 +256,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
         if (Theme is not { } theme || Exporting) return Task.CompletedTask;
         track = theme;
         InSet = true;
-        return LoadAsync(HasReplacement);
+        return LoadAsync(HasReplacement && !Current.ThemeOnly);
     }
 
     public Task CloseSetAsync()
@@ -269,8 +277,10 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     {
         if (Exporting)
             return Task.CompletedTask;
+        Current.ThemeOnly = false;
         Current.Replacement = path;
         Current.ReplacementLoops.Clear();
+        Current.ReplacementLoops.Selection = Current.ReplacementLoops.Frames = 0;
         return LoadAsync(true);
     }
 
@@ -278,7 +288,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
     {
         if (Exporting || replacement && !HasReplacement)
             return;
-        if (replacement && HasPair) InSet = true;
+        if (replacement && HasPair) InSet = !Current.ThemeOnly;
         Replacement = replacement;
         ClearAudio();
         var op = Begin("Decoding audio…");
@@ -310,7 +320,9 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
             Audio = clip;
             player = new Player(clip);
             player.Cursor.SetFades(Current.Fades);
-            Custom.RemoveAll(r => r.End > clip.Frames);
+            Custom.Rate = clip.Rate;
+            Custom.Frames = clip.Frames;
+            if (Custom.RemoveAll(r => r.End > clip.Frames) > 0) Custom.Selection = 0;
             UpdatePreset();
             Status = TooShort ? "Too short for the game intro. Set custom points or choose a longer song." :
                 InSet ? "Set editor   ·   Game loop uses the original intro. Drag A to change the return point." :
@@ -349,7 +361,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
             repeat = RepeatMode.Continuous;
         }
         Default = new(name, start, end, repeat);
-        SelectRegion(0);
+        SelectRegion(Custom.Selection);
     }
 
     public void SetFull(bool full)
@@ -421,6 +433,7 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
 
     private void NotifyRegion()
     {
+        Custom.Selection = selectedRegion;
         Changed(nameof(Full), nameof(RegionIndex), nameof(RegionNames), nameof(StartTime), nameof(EndTime),
             nameof(ShowPair), nameof(ShowRepeatChoice), nameof(RepeatCaption), nameof(InIntro), nameof(IntroCaption), nameof(ThemeCaption),
             nameof(Repeat), nameof(IsCustom), nameof(RegionInfo), nameof(CanExport), nameof(ExportHint));
@@ -527,18 +540,17 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
         return $"{ms / 60000}:{ms / 1000 % 60:00}" + (precise ? $".{ms % 1000:000}" : "");
     }
 
-    public string SuggestedModName => $"Reprise_{track?.Id}_{DateTime.Now:yyyyMMdd_HHmmss}";
+    public string SuggestedModName => $"Reprise_{DateTime.Now:yyyyMMdd_HHmmss}";
     public string ExportDirectory => Game is { } game
         ? GameFolders.Output(AppFolders.Root, game.Output, game.Name)
         : throw new InvalidOperationException("Select a game before exporting.");
 
-    public async Task ExportAsync(string modName)
+    public async Task<string?> ExportAsync(string modName, IReadOnlyList<SongEdit> selected)
     {
-        if (!CanExport || Game is not { } game || track?.BankPath is not { } bank) return;
+        if (!CanExport || Game is not { } game) return null;
         if (!File.Exists(game.Console) || !File.Exists(game.Ffmpeg))
         {
-            Status = "Choose FFmpeg and WwiseConsole in Game settings.";
-            return;
+            throw new InvalidOperationException("Choose FFmpeg and WwiseConsole in Game settings.");
         }
         if (Playing) TogglePlay();
         using var op = new CancellationTokenSource();
@@ -548,21 +560,18 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
         try
         {
             string directory = ExportDirectory;
-            var (folder, output) = await Task.Run(() =>
+            var (_, output) = await Task.Run(() =>
             {
                 Directory.CreateDirectory(directory);
                 return OmegaStrikersPackage.ModPaths(directory, modName);
             }, op.Token);
-            var request = new ConversionRequest(bank, track.Id, Current.Replacement!, folder, game.Ffmpeg,
-                game.Console, track.IntroId, HasPair && (IsCustom ? Region.ReturnFrame == 0 : Full), game.Assets,
-                IsCustom || ReplacesAutomation ? Region : null, Current.Fades);
-            var conversion = await Task.Run(() => ReplacementConverter.ConvertAsync(request, op.Token), op.Token);
-            Status = "Checking package contents…";
-            await Task.Run(() => OmegaStrikersPackage.CreateAsync(folder, bank, output, op.Token, conversion), op.Token);
-            Status = $"Verified package   ·   {output}";
+            var settings = ModSettingsFor(game);
+            var progress = new Progress<string>(message => { if (export == op) Status = message; });
+            await Task.Run(() => ModBatch.ExportAsync(settings, selected, output, progress, op.Token), op.Token);
+            Status = $"Verified {selected.Count} song(s) and saved project   ·   {output}";
+            return output;
         }
-        catch (OperationCanceledException) { Status = "Export cancelled. No mod installed."; }
-        catch (Exception ex) { Status = ex.Message; }
+        catch (OperationCanceledException) { Status = "Export cancelled. No mod installed."; return null; }
         finally { export = null; Changed(); }
     }
 
@@ -613,5 +622,6 @@ public sealed class Workspace : INotifyPropertyChanged, IDisposable
         loading?.Cancel();
         export?.Cancel();
         player?.Dispose();
+        foreach (var mod in imports) mod.Dispose();
     }
 }

@@ -40,6 +40,7 @@ Mods/
 *.wem
 *.pck
 *.pak
+*.reprise
 *.utoc
 *.ucas
 *.uasset

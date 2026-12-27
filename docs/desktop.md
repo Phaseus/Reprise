@@ -150,20 +150,53 @@ for a game named Omega Strikers. An existing **Mod output root** replaces
 `Output` and also gets a subfolder named after the game. Keep the root
 outside the game and extracted audio folders.
 
-Select the replacement on the supported Omega Strikers bank and choose
-**Export mod**. Keep the timestamped suggestion or enter a mod name.
-For example, `My Mix` creates the conversion folder `My Mix` and
-`OmegaStrikers-Windows_My Mix_P.pak` in the game's output directory.
-If either exists, choose another name. Reprise uses the existing
-[converter](audio-conversion.md) and [package writer](mod-packaging.md).
-A failed packaging step can
-leave a verified conversion folder. No files are installed or removed from
-the game. Test one music override at a time.
+Choose **Export mod** to review the current game's modified songs, even
+while viewing another track. Reprise remembers each song's selected loop.
+All eligible songs start checked. Review the titles, media IDs, active loops,
+repeat choices and fades. Uncheck songs to leave them out of both files.
+Disabled rows explain what needs attention. Paired edits for Juliette and
+Vyce use unsupported clip timing and remain preview only. Choose **Confirm
+export** to start. The completion window lists the songs saved and the Pak
+path. If verification fails, a dialog shows the error and your edits remain
+open for another attempt. Temporary folders disappear after either outcome.
 
-Replacements, the per-song repeat choice and custom loops are session
-edits. Saving and reopening projects and supporting more complex sets
-need additional work. Custom timing is experimental and in-game playback
-remains unverified.
+Select either a set or its
+individual parts if their media IDs overlap.
+
+The selected replacement takes priority over original preview edits.
+Without a replacement you can export supported continuous loops and
+fades on original audio. Edit paired originals in **Set editor**.
+The game uses one active loop per song. Other custom loops for that
+source remain available in the project.
+
+Keep the timestamped suggestion or enter a new name. For example, `My Mix`
+creates two files in the game's output directory.
+
+- `OmegaStrikers-Windows_My Mix_P.pak` contains the playable mod.
+- `OmegaStrikers-Windows_My Mix_P.reprise` contains private editing data
+  and full source audio, including audio after B. Keep it for editing.
+  Share only the Pak.
+
+Reprise uses the [converter](audio-conversion.md), [package writer](mod-packaging.md)
+and Music Reconciler to verify the output before publishing. Existing outputs
+are protected. Intermediate conversions are temporary. No files are installed
+or removed from the game. Custom timing still needs in-game testing.
+
+## Reopen a mod
+
+Select the same game and matching profile, then choose **Open mod** or drop
+a project or Pak into the window. A project works independently of the
+original source files. Opening a Pak uses the matching project beside it
+when available. A mismatched project is rejected. Reprise asks before
+replacing edits on matching songs and keeps other songs in the workspace.
+Changes made since the last export are held in memory until you export again.
+
+With only a compatible music Pak, Reprise decodes WEMs using vgmstream
+and recovers supported timing from the bank. A theme without its intro
+stays a theme-only replacement. Encoded audio has fades baked in and
+re-exporting it can reduce quality. Discarded audio, inactive loops and
+editor-only choices such as A when repeating from the beginning cannot
+be recovered from a Pak alone.
 
 ## Missing original audio
 

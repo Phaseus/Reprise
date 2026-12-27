@@ -4,8 +4,10 @@ A Wwise audio bank manager for video game modding.
 Reprise is an independent, open-source project aimed at making music replacement
 accessible while preserving looping and interactive playback. Phase 8 adds
 **Reprise Desktop** for Windows x64. Browse tracks by title or ID, audition
-replacement audio, edit preview loops and export an isolated Omega Strikers
-test package. Installation remains manual.
+replacement audio, edit loops and export selected songs as one Omega Strikers
+Pak. **Open mod** restores edits from the companion `.reprise` project or
+recovers encoded audio from a compatible Pak. Keep projects private because
+they contain full audio sources. Installation remains manual.
 
 ## Build and test
 
@@ -214,7 +216,7 @@ archive entries before publishing. It never installs the mod. See the
 ## Desktop roadmap
 
 The [desktop roadmap](docs/desktop.md#planned-mod-manager) includes
-project persistence, additional playlist layouts and a lightweight mod
+additional playlist layouts and a lightweight mod
 manager for installation, backup, restoration and removal.
 
 ## Compatibility and project layout

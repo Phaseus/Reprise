@@ -23,6 +23,104 @@ public sealed class ConversionTests : IDisposable
     private Task<ConversionReport> ConvertSet(ConversionRequest? settings = null, CancellationToken token = default) =>
         ReplacementConverter.ConvertAsync(settings ?? request, tools, token);
 
+    private ModSettings Settings => new(request.BankPath, root.FullName, "", "", "");
+    private string Package => Path.Combine(root.FullName, "mix.pak");
+    private string Project => Path.ChangeExtension(Package, ".reprise");
+    private string BankHash => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(request.BankPath)));
+    private SongEdit Single(uint id) => new(id, null, request.ReplacementPath, 0, [], false, default);
+
+    [Fact]
+    public async Task BatchCombinesTwoTracksWithoutLeavingConversionFolders()
+    {
+        var hash = BankHash;
+        await ModBatch.ExportAsync(Settings, [Single(57), Single(58)], Package, null, default, hash, tools);
+        using var session = await MusicReconciler.OpenAsync(request.BankPath, [Package], hash, default, importing: true);
+        Assert.Equal([57u, 58u], session.Options.Select(o => o.Id));
+        Assert.Empty(root.GetDirectories());
+        Assert.Equal(hash, BankHash);
+        Assert.True(File.Exists(Project));
+        await Assert.ThrowsAsync<IOException>(() =>
+            ModBatch.ExportAsync(Settings, [Single(57)], Package, null, default, hash, tools));
+    }
+
+    [Fact]
+    public async Task ProjectRestoresUntrimmedSourceAndEveryLoopWithMatchingPak()
+    {
+        var edit = Single(58) with
+        {
+            IntroId = 57, Selection = 2, Fades = new(120, 50),
+            Loops = [new("Alternate", 100, 48000, RepeatMode.RepeatOnce),
+                new("Active", 14000, 42000, RepeatMode.Continuous) { RepeatFromStart = true }]
+        };
+        await ModBatch.ExportAsync(Settings, [edit], Package, null, default, BankHash, tools);
+        LibraryTrack[] library = [new(58, "Theme", null, request.BankPath, null, 57, 100, true, null)];
+        string source;
+        using (var mod = await OpenedMod.OpenAsync(Settings, Package, library, default, BankHash))
+        {
+            Assert.False(mod.Recovered);
+            var restored = Assert.Single(mod.Songs);
+            source = restored.AudioPath;
+            Assert.Equal(edit.Selected, restored.Selected);
+            Assert.Equal(edit.Loops, restored.Loops);
+            Assert.Equal(edit.Fades, restored.Fades);
+            Assert.Equal(File.ReadAllBytes(request.ReplacementPath), File.ReadAllBytes(source));
+        }
+        Assert.False(File.Exists(source));
+        File.AppendAllText(Package, "changed");
+        await Assert.ThrowsAsync<InvalidDataException>(() => OpenedMod.OpenAsync(Settings, Package, library, default, BankHash));
+        using var standalone = await OpenedMod.OpenAsync(Settings, Project, library, default, BankHash);
+        Assert.Single(standalone.Songs);
+    }
+
+    [Fact]
+    public async Task ThemeOnlyProjectKeepsProfileIntroUntouched()
+    {
+        await ModProject.WriteAsync(Project, BankHash, BankHash, [Single(58)], default);
+        LibraryTrack[] library = [new(58, "Theme", null, request.BankPath, null, 57, 100, true, null)];
+        using var mod = await OpenedMod.OpenAsync(Settings, Project, library, default, BankHash);
+        Assert.Null(Assert.Single(mod.Songs).IntroId);
+    }
+
+    [Fact]
+    public async Task CancelledBatchLeavesNoOutput()
+    {
+        using var cancel = new CancellationTokenSource();
+        tools.Cancel = cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ModBatch.ExportAsync(Settings, [Single(57), Single(58)], Package, null, cancel.Token, BankHash, tools));
+        Assert.False(File.Exists(Package));
+        Assert.False(File.Exists(Project));
+        Assert.Empty(root.GetDirectories());
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(44)]
+    [InlineData(-1)]
+    [InlineData(-2)]
+    public async Task DamagedProjectIsRejected(int offset)
+    {
+        await ModProject.WriteAsync(Project, BankHash, BankHash, [Single(57)], default);
+        byte[] bytes = File.ReadAllBytes(Project);
+        if (offset == -2) bytes = bytes[..^1];
+        else bytes[offset < 0 ? bytes.Length - 1 : offset] ^= 1;
+        File.WriteAllBytes(Project, bytes);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ModProject.ReadAsync(Project, BankHash, null, null, default));
+    }
+
+    [Fact]
+    public async Task OverlapAndFailedSecondConversionDoNotPublishPartialBatch()
+    {
+        Assert.Throws<InvalidDataException>(() => ModProject.ValidateSet([Single(57), Single(58) with { IntroId = 57 }]));
+        tools.Fault = "failed";
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            ModBatch.ExportAsync(Settings, [Single(57), Single(58)], Package, null, default, BankHash, tools));
+        Assert.Contains("WEM 58", error.Message);
+        Assert.False(File.Exists(Package));
+        Assert.False(File.Exists(Project));
+        Assert.Empty(root.GetDirectories());
+    }
+
     // Synthetic WEMs test metadata and inventory. A separate integration check exercises real codecs.
     private sealed class SyntheticTools : IAudioConversionTools
     {
@@ -136,6 +234,36 @@ public sealed class ConversionTests : IDisposable
         Assert.Equal(a == 0, package.RepeatFullSong);
         Assert.Equal(split / 48d, package.IntroMs);
         Assert.Equal((b - split) / 48d, package.MainMs);
+    }
+
+    [Theory]
+    [InlineData(0.008012821, false)]
+    [InlineData(0.013338669, true)]
+    public async Task PairedExportPreservesSubFrameExitMargin(double margin, bool full)
+    {
+        File.WriteAllBytes(request.BankPath, Pair(streamType: 0, memorySize: 123456, themeExit: 500 - margin));
+        var edit = Single(58) with
+        {
+            IntroId = 57, Selection = 1,
+            Loops = [new("Custom", 12000, 36000, RepeatMode.Continuous) { RepeatFromStart = full }]
+        };
+        await ModBatch.ExportAsync(Settings, [edit], Package, null, default, BankHash, tools);
+        using var session = await MusicReconciler.OpenAsync(request.BankPath, [Package], BankHash, default, importing: true);
+        Assert.Equal(2, session.Options.Count());
+        var conversion = await ConvertSet(request with { CustomLoop = edit.Selected, RepeatFullSong = full });
+        var parsed = SoundBankInspector.InspectFile(conversion.Bank.OutputPath!, default, true);
+        var timing = parsed.Music!.Nodes.Single(n => n.Id == 51).Timing!;
+        Assert.Equal(margin, timing.DurationMs - timing.ExitCandidateMs!.Value, 8);
+    }
+
+    [Theory]
+    [InlineData(499.975)]
+    [InlineData(500.001)]
+    public async Task PairedExportRejectsLargerOrNegativeExitMargins(double exit)
+    {
+        File.WriteAllBytes(request.BankPath, Pair(themeExit: exit));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ConvertSet());
+        Assert.Null(tools.Decoded);
     }
 
     [Fact]
