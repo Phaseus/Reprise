@@ -9,6 +9,14 @@ Pak. **Open mod** restores edits from the companion `.reprise` project or
 recovers encoded audio from a compatible Pak. Keep projects private because
 they contain full audio sources. Installation remains manual.
 
+## Windows x64 release
+
+Extract `Reprise-win-x64.zip` into a writable folder and run `Reprise.exe`.
+In **Add game**, select the Omega Strikers community preset and choose your
+extracted audio directory. The ZIP includes the .NET runtime, the preset
+under `Config/Omega Strikers` and an empty `Output` folder. Game data and
+external audio tools are separate.
+
 ## Build and test
 
 Use the [Windows x64 .NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
@@ -59,13 +67,16 @@ Use **Music Reconciler** in the library to combine compatible Omega
 Strikers Pak v3 music mods and choose which replacement to keep for
 each conflicting WEM. See [compatibility and usage](docs/desktop.md#music-reconciler).
 
-For a self-contained Windows build run the following from the repository root.
+To package the Windows release, supply the local community catalog at
+`Config/Omega Strikers/OmegaStrikers.Community.json` or pass its path with
+`-Profile`. From the repository root, run
 
 ```powershell
-dotnet publish src/Reprise.Desktop -c Release -r win-x64 --self-contained true -o artifacts/Reprise
+./tools/Package-Windows.ps1
 ```
 
-Keep the publish folder together. External tools remain separate.
+The script verifies the extracted files and produces `artifacts/Reprise-win-x64.zip`.
+Move any previous ZIP before rebuilding.
 Clean-machine testing and release licensing review are pending.
 
 ## Inspect a file or directory

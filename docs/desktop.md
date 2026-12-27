@@ -3,7 +3,7 @@
 ## First session
 
 Run `dotnet run --project src/Reprise.Desktop` or open
-`Reprise.Desktop.exe` in the Windows x64 publish folder. Choose **Add game**
+`Reprise.exe` in the extracted Windows x64 release. Choose **Add game**
 and set the game name and extracted audio folder. This folder can contain
 banks and media in different subdirectories. Reprise skips directory links
 and limits discovery to 250,000 files. It uses resolved Play routes when

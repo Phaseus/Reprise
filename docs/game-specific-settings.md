@@ -5,7 +5,8 @@ must match the name in **Game settings**. Titles are active on scan.
 Omit the profile for a generic library. Unlabeled tracks show their numeric
 source ID. Keep executable paths and personal folders in local settings.
 
-Desktop builds and publishes include `Config/Omega Strikers/OmegaStrikers.json`.
+The Windows release ZIP includes `Config/Omega Strikers/OmegaStrikers.Community.json`.
+Ordinary desktop builds and raw publishes include `Config/Omega Strikers/OmegaStrikers.json`.
 Development builds find `Config` beside `Reprise.slnx`. Standalone copies
 use `Config` beside the executable. Saving or opening a game creates its
 subfolder. Reopen **Add game** or **Game settings** to scan `Config` and
@@ -15,7 +16,7 @@ its immediate subfolders for JSON presets. Move older presets from
 path. The filename distinguishes multiple catalogs for one game. Generic
 clears the profile. Browse still supports catalogs outside the application.
 Put custom profiles under separate filenames to avoid update conflicts.
-The bundled profile covers the tested Round One pair. Community catalogs
+The smaller development profile covers the tested Round One pair. Community catalogs
 and personal paths stay outside the repository.
 
 Here is a minimal example for the verified Omega Strikers music bank.
