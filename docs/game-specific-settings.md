@@ -19,6 +19,33 @@ Put custom profiles under separate filenames to avoid update conflicts.
 The smaller development profile covers the tested Round One pair. Community catalogs
 and personal paths stay outside the repository.
 
+## Sound categories
+
+Type a category beside a title in Config Editor. New rows and blank categories
+use **No Category**. The Sound Library sorts by category and title. Search
+either view by category, title or ID. In Sound Library, open **All categories**
+and check one or more names. **Any selected (OR)** includes sounds in at
+least one checked category. **All selected (AND)** requires every checked
+category. Either mode includes all members of a single checked category.
+Category filters also show catalog entries marked **Missing audio** when
+the file is absent. Add the matching media and rescan for playback. Search runs within those exact categories, so
+selecting Music excludes SFX titles like `sfx_goal_music`. Uncheck the last
+name or choose **Show all categories** to clear the filter without clearing search. Catalogued files without a music route
+are available for preview only.
+
+Schema 1 accepts an optional top-level `"categories": [{"name":"Ambience","ids":[12,34]}]`
+where both IDs have entries in `titles`. Repeated headers merge after trimming
+spaces and ignoring case. The first spelling wins. Repeated IDs in one group
+collapse. A sound can belong to several categories. Enter one per line in the
+editor or include its ID in several JSON groups. Selecting multiple categories
+shows matching sounds once. Unknown IDs fail validation. Unassigned
+IDs need no header.
+
+The 1.1.0 Community profile uses the Omega Strikers 4.3 guide's Music,
+Voice Lines (EN and JP) and SFX sheets. Shared SFX IDs use the first listed
+asset name. Visual Novel includes both languages from the Season 2 sheet.
+The 30 IDs shared with Voices keep their regular titles and appear under both filters.
+
 ## Creating and sharing profiles
 
 1. Select **Config Editor** beside **Sound Library** at the top of the window.

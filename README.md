@@ -59,9 +59,10 @@ file. See [creating and sharing profiles](docs/game-specific-settings.md#creatin
 Select **Add game**, choose a bundled [game profile](docs/game-specific-settings.md)
 or use Generic, then enter the extracted audio folder. Setup detects local
 audio tools and offers optional WinGet installs for FFmpeg and vgmstream.
-For export without Wwise, place a trusted `wav2wem.exe` in `Tools` beside
-the application or browse to it in **Game settings**. Choose **Find installed
-tools** and save. Automatic selection prefers wav2wem. See the
+For export without Wwise, choose **Install wav2wem** in **Game settings**
+when the encoder is missing. Confirm the GitHub download, then choose
+**Save and scan**. You can also browse to your own trusted copy.
+Automatic selection prefers wav2wem. See the
 [encoder checks](docs/audio-conversion.md#phase-9-encoder-checks) before testing in game.
 Search by title or WEM ID.
 Select either part of a configured song and click **Set editor** to hear

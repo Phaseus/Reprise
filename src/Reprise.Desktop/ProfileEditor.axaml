@@ -32,19 +32,20 @@
         <TabItem Header="Track titles">
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,8,0,0">
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-              <TextBox x:Name="TitleSearch" TextChanged="FilterTitles" Watermark="Search titles or WEM IDs" AutomationProperties.Name="Search titles or WEM IDs"/>
+              <TextBox x:Name="TitleSearch" TextChanged="FilterTitles" Watermark="Search titles, categories or WEM IDs" AutomationProperties.Name="Search titles, categories or WEM IDs"/>
               <Button Grid.Column="1" x:Name="ImportTracks" Click="AddLibrary" Content="Add missing library tracks"/>
               <Button Grid.Column="2" Click="AddTitle" Content="+ Add title"/>
             </Grid>
-            <Grid Grid.Row="1" ColumnDefinitions="148,*" ColumnSpacing="8">
-              <TextBlock Classes="label" Text="WEM ID"/><TextBlock Grid.Column="1" Classes="label" Text="DISPLAY TITLE"/>
+            <Grid Grid.Row="1" ColumnDefinitions="128,*,225" ColumnSpacing="8">
+              <TextBlock Classes="label" Text="WEM ID"/><TextBlock Grid.Column="1" Classes="label" Text="DISPLAY TITLE"/><TextBlock Grid.Column="2" Classes="label" Text="CATEGORY"/>
             </Grid>
             <ListBox Grid.Row="2" x:Name="TitleList" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
               <ListBox.ItemTemplate><DataTemplate x:DataType="d:TitleRow">
-                <Grid ColumnDefinitions="148,*,Auto" ColumnSpacing="8">
+                <Grid ColumnDefinitions="128,*,135,Auto" ColumnSpacing="8">
                   <TextBox Text="{Binding Id, Mode=TwoWay}" Watermark="WEM ID" AutomationProperties.Name="WEM ID"/>
                   <TextBox Grid.Column="1" Text="{Binding Title, Mode=TwoWay}" Watermark="Track title" AutomationProperties.Name="Track title"/>
-                  <Button Grid.Column="2" Classes="flat" Content="Remove" Click="RemoveRow"/>
+                  <TextBox Grid.Column="2" Text="{Binding Category, Mode=TwoWay}" AcceptsReturn="True" ToolTip.Tip="Enter one category per line" Watermark="No Category" AutomationProperties.Name="Category"/>
+                  <Button Grid.Column="3" Classes="flat" Content="Remove" Click="RemoveRow"/>
                 </Grid>
               </DataTemplate></ListBox.ItemTemplate>
             </ListBox>

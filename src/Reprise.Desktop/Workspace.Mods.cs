@@ -95,6 +95,8 @@ public sealed partial class Workspace
             Query = "";
             export = null;
             var first = updates.Keys.First();
+            if (!Filtered.Contains(first))
+                ClearCategories();
             await SelectTrackAsync(first);
             if (Selected == first && HasAudio)
                 Status = recovered ? $"Recovered {updates.Count} song(s) from encoded audio. Fades are baked in. Trimmed audio and alternate loops are unavailable." :

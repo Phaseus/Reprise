@@ -12,7 +12,8 @@ handling remain unverified.
 Use Windows x64, the .NET 10 SDK and trusted local executables. The tested
 tools are FFmpeg 9.1 with either wav2wem or WwiseConsole 2024.1.5.8803
 with its Windows factory conversion presets. Supply exactly one of
-`--wav2wem` and `--wwise-console`. No tools are bundled or downloaded. Supply the exact
+`--wav2wem` and `--wwise-console`. The CLI does not download tools. The
+[desktop editor](desktop.md) offers a confirmed download. Supply the exact
 executable paths. Reprise never opens an existing authoring project.
 
 From the repository root in PowerShell, set the paths to your own files.

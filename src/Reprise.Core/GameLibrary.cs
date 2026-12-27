@@ -9,16 +9,41 @@ public sealed record LibraryTrack(uint Id, string Title, string? AudioPath, stri
     public bool CanCreateIntro { get; init; }
     public bool HasAutomation { get; init; }
     public string? PairExportIssue { get; init; }
-    public string Label => $"WEM {Id}";
+    public string Category { get; init; } = GameProfile.Uncategorized;
+    public bool CatalogOnly { get; init; }
+    public string Label => (CatalogOnly ? "Missing audio · " : "") + $"{Category.Replace("\n", ", ")} · WEM {Id}";
     public string Duration => DurationMs is double ms && ms is >= 0 and < 86400000
         ? $"{(int)(ms / 60000)}:{(int)(ms / 1000) % 60:00}" : "—";
 }
 
 public sealed record GameLibrary(IReadOnlyList<LibraryTrack> Tracks, IReadOnlyList<string> Warnings)
 {
+    public static IReadOnlyList<LibraryTrack> Filter(IReadOnlyList<LibraryTrack> tracks,
+        IEnumerable<string> selectedCategories, string query, bool matchAll = false)
+    {
+        var selected = selectedCategories.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string term = query.Trim();
+        bool Matches(LibraryTrack track)
+        {
+            if (selected.Count == 0)
+                return !track.CatalogOnly;
+            if (!track.Category.Contains('\n'))
+                return (!matchAll || selected.Count == 1) && selected.Contains(track.Category);
+            var names = SoundCategory.Split(track.Category);
+            return matchAll ? selected.IsSubsetOf(names) : names.Any(selected.Contains);
+        }
+
+        if (selected.Count == 0 && term.Length == 0 && !tracks.Any(t => t.CatalogOnly))
+            return tracks;
+        return tracks.Where(t => Matches(t) &&
+            (term.Length == 0 || t.Category.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             t.Title.Contains(term, StringComparison.OrdinalIgnoreCase) || t.Id.ToString().Contains(term))).ToList();
+    }
+
     public static async Task<GameLibrary> ScanAsync(string folder, GameProfile? profile,
         CancellationToken token = default)
     {
+        var categories = profile?.CategoryIndex() ?? [];
         var warnings = new List<string>();
         var tracks = new List<LibraryTrack>();
         var index = await Task.Run(() => Index(folder, token), token);
@@ -77,13 +102,22 @@ public sealed record GameLibrary(IReadOnlyList<LibraryTrack> Tracks, IReadOnlyLi
                 }
             }
         }
-        // A media-only directory is still browsable. When music routes exist, omit unrelated voice and SFX files.
-        if (tracks.Count == 0)
-            foreach (uint id in index.Audio.Keys)
+        // Additional catalogued media has no verified music route. Keep it preview-only.
+        var routed = tracks.Select(t => t.Id).ToHashSet();
+        foreach (uint id in index.Audio.Keys)
+            if (routed.Count == 0 || (!routed.Contains(id) && profile?.Titles.ContainsKey(id) == true))
                 Add(id, null, null, null, null, false);
-        return new(tracks.OrderBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase).ToList(), warnings);
+        // Keep absent catalog entries discoverable through explicit category filters.
+        foreach (uint id in categories.Keys)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!routed.Contains(id) && !index.Audio.ContainsKey(id))
+                Add(id, null, null, null, null, false, catalogOnly: true);
+        }
+        return new(tracks.OrderBy(t => t.Category, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase).ToList(), warnings);
 
-        void Add(uint id, string? bank, double? duration, uint? intro, double? introMs, bool package, bool canCreateIntro = false, bool hasAutomation = false, string? pairIssue = null)
+        void Add(uint id, string? bank, double? duration, uint? intro, double? introMs, bool package, bool canCreateIntro = false, bool hasAutomation = false, string? pairIssue = null, bool catalogOnly = false)
         {
             string title = profile?.Titles.GetValueOrDefault(id) ?? $"Track {id}";
             string? audio = null, issue = null;
@@ -99,7 +133,7 @@ public sealed record GameLibrary(IReadOnlyList<LibraryTrack> Tracks, IReadOnlyLi
             else
                 issue = $"Missing original audio: {id}.wem. Add it under {folder} and rescan game audio.";
             var setName = intro.HasValue ? profile?.Pairs?.FirstOrDefault(p => p.ThemeId == id)?.Name : null;
-            tracks.Add(new(id, title, audio, bank, duration, intro, introMs, package, issue, setName) { CanCreateIntro = canCreateIntro, HasAutomation = hasAutomation, PairExportIssue = pairIssue });
+            tracks.Add(new(id, title, audio, bank, duration, intro, introMs, package, issue, setName) { CatalogOnly = catalogOnly, Category = categories.GetValueOrDefault(id, GameProfile.Uncategorized), CanCreateIntro = canCreateIntro, HasAutomation = hasAutomation, PairExportIssue = pairIssue });
         }
     }
 

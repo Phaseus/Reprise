@@ -33,7 +33,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     private LoopList Custom => Replacement ? Current.ReplacementLoops :
         InSet ? Current.SetLoops : Current.OriginalLoops;
     private IReadOnlyList<LibraryTrack> tracks = [];
-    internal IReadOnlyList<LibraryTrack> LibraryTracks => tracks;
+    internal IReadOnlyList<LibraryTrack> LibraryTracks { get; private set; } = [];
     private LibraryTrack? track;
     private Player? player;
     private CancellationTokenSource? loading;
@@ -52,6 +52,55 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     public GameSettings? Game { get; private set; }
     public LibraryTrack? Selected => track;
     public IReadOnlyList<LibraryTrack> Filtered { get; private set; } = [];
+    public sealed class CategoryOption(string name, Action refresh) : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler? PropertyChanged;
+        public string Name => name;
+        private bool selected;
+        public bool Selected
+        {
+            get => selected;
+            set
+            {
+                if (selected == value) return;
+                selected = value;
+                PropertyChanged?.Invoke(this, new(nameof(Selected)));
+                refresh();
+            }
+        }
+    }
+
+    public IReadOnlyList<CategoryOption> Categories { get; private set; } = [];
+    private bool MatchAllCategories => CategoryMode == 1;
+    private int categoryMode;
+    public int CategoryMode
+    {
+        get => categoryMode;
+        set
+        {
+            if (value is not (0 or 1) || categoryMode == value) return;
+            categoryMode = value;
+            Changed(nameof(CategoryMode));
+            Filter();
+        }
+    }
+
+    public string CategoryCaption { get; private set; } = "All categories";
+
+    private void SetCategories(IEnumerable<string> names)
+    {
+        Categories = names.Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.CurrentCultureIgnoreCase)
+            .Select(name => new CategoryOption(name, Filter)).ToArray();
+        Changed(nameof(Categories));
+    }
+
+    public void ClearCategories()
+    {
+        SetCategories(Categories.Select(c => c.Name));
+        Filter();
+    }
+
     public string Count => Filtered.Count.ToString();
     public string Query
     {
@@ -196,6 +245,8 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         ClearAudio();
         Game = game;
         tracks = [];
+        LibraryTracks = [];
+        SetCategories([]);
         track = null;
         InSet = false;
         Replacement = false;
@@ -203,14 +254,18 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         var op = Begin("Scanning game audio…");
         try
         {
-            var library = await Task.Run(() =>
+            var (library, categories) = await Task.Run(async () =>
             {
                 Directory.CreateDirectory(GameFolders.Config(AppFolders.Root, game.Name));
-                return GameLibrary.ScanAsync(game.Assets, game.ReadProfile(), op.Token);
+                var profile = game.ReadProfile();
+                var result = await GameLibrary.ScanAsync(game.Assets, profile, op.Token);
+                return (result, profile?.Categories?.Select(c => c.Name).ToArray() ?? Array.Empty<string>());
             }, op.Token);
             if (op != loading)
                 return;
             tracks = library.Tracks;
+            LibraryTracks = tracks.Where(t => !t.CatalogOnly).ToArray();
+            SetCategories(categories.Concat(tracks.SelectMany(t => SoundCategory.Split(t.Category))));
             foreach (var item in tracks)
             {
                 var old = priorTracks[(item.Id, item.BankPath)].FirstOrDefault();
@@ -220,11 +275,11 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
                     songs.TryAdd((game.Name, item), new());
             }
             Filter();
-            var first = tracks.FirstOrDefault(t => previous != null && t.Id == previous.Id && t.BankPath == previous.BankPath)
+            var first = Filtered.FirstOrDefault(t => previous != null && t.Id == previous.Id && t.BankPath == previous.BankPath)
                         ?? tracks.FirstOrDefault(t => t.IntroId != null && t.AudioPath != null)
-                        ?? tracks.FirstOrDefault(t => t.AudioPath != null) ?? tracks.FirstOrDefault();
+                        ?? tracks.FirstOrDefault(t => t.AudioPath != null) ?? Filtered.FirstOrDefault();
             if (first == null)
-                Status = "No music found. Choose an extracted bank or media folder in Game settings.";
+                Status = "No sounds found. Choose an extracted bank or media folder in Game settings.";
             else
                 await SelectTrackAsync(first);
             if (library.Warnings.Count > 0 && Game == game)
@@ -237,10 +292,15 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
 
     private void Filter()
     {
-        string term = query.Trim();
-        Filtered = term.Length == 0 ? tracks : tracks.Where(t =>
-            t.Title.Contains(term, StringComparison.OrdinalIgnoreCase) || t.Id.ToString().Contains(term)).ToList();
-        Changed(nameof(Query), nameof(Filtered), nameof(Count));
+        var selected = Categories.Where(c => c.Selected).Select(c => c.Name).ToArray();
+        CategoryCaption = selected.Length switch
+        {
+            0 => "All categories",
+            1 => selected[0],
+            _ => $"{(MatchAllCategories ? "All" : "Any")} of {selected.Length} categories"
+        };
+        Filtered = GameLibrary.Filter(tracks, selected, query, MatchAllCategories);
+        Changed(nameof(Query), nameof(Filtered), nameof(Count), nameof(CategoryCaption));
     }
 
     public Task SelectTrackAsync(LibraryTrack item)
@@ -554,7 +614,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         var settings = ModSettingsFor(game);
         if (!File.Exists(settings.EncoderPath))
             throw new InvalidOperationException(settings.Encoder == WemEncoder.Wav2Wem
-                ? "Choose wav2wem.exe in Game settings or select an installed Wwise Authoring encoder."
+                ? "Choose Install wav2wem in Game settings, browse to wav2wem.exe or select an installed Wwise Authoring encoder."
                 : "Choose WwiseConsole.exe in Game settings or switch to wav2wem.");
         if (Playing) TogglePlay();
         using var op = new CancellationTokenSource();

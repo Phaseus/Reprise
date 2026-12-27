@@ -47,9 +47,40 @@
             <TextBlock Text="Sound Library" FontSize="17" FontWeight="SemiBold"/>
             <Border Grid.Column="1" CornerRadius="6" Padding="8,3" Background="#292A36"><TextBlock Text="{Binding Count}" FontSize="12" Foreground="#C6C6D5"/></Border>
           </Grid>
-          <TextBox Grid.Row="1" Margin="17,0,17,14" Watermark="Search by title or ID" Text="{Binding Query, Mode=TwoWay}" Height="38">
+          <StackPanel Grid.Row="1" Margin="17,0,17,14" Spacing="8">
+          <TextBox Watermark="Title, category or ID" Text="{Binding Query, Mode=TwoWay}" Height="38">
             <TextBox.InnerLeftContent><PathIcon Width="15" Height="15" Margin="12,0,0,0" Foreground="#9192A5" Data="M10 2A8 8 0 1 0 15 16L21 22L22.5 20.5L16.5 14.5A8 8 0 0 0 10 2 M10 4A6 6 0 1 1 9.99 4Z"/></TextBox.InnerLeftContent>
           </TextBox>
+          <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Filter by category">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="{Binding CategoryCaption}" TextTrimming="CharacterEllipsis"/>
+              <PathIcon Grid.Column="1" Width="12" Height="7" Data="M0 0 L6 6 L12 0 Z"/>
+            </Grid>
+            <Button.Flyout>
+              <Flyout Placement="Bottom">
+                <StackPanel Width="235" Spacing="8">
+                  <TextBlock Text="Match categories" FontWeight="SemiBold"/>
+                  <ComboBox SelectedIndex="{Binding CategoryMode, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="Any selected (OR)"/>
+                    <ComboBoxItem Content="All selected (AND)"/>
+                  </ComboBox>
+                  <ScrollViewer MaxHeight="280" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Categories}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="d:Workspace+CategoryOption">
+                          <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                            <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+                          </CheckBox>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                  <Button Content="Show all categories" Command="{Binding ClearCategories}" HorizontalAlignment="Stretch"/>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          </StackPanel>
           <ListBox x:Name="Library" Grid.Row="2" Margin="10,0" Background="Transparent" BorderThickness="0" Padding="0"
                    ItemsSource="{Binding Filtered}" IsEnabled="{Binding !Exporting}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListBox.Styles>
@@ -63,7 +94,7 @@
                 <PathIcon HorizontalAlignment="Left" Foreground="#86899F" Data="M9 4L21 1V16A4 3.5 0 1 1 19 13V6L11 8V19A4 3.5 0 1 1 9 16Z"/>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4" Margin="0,0,7,0">
                   <TextBlock Classes="name" Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontSize="13" FontWeight="Medium"/>
-                  <TextBlock Text="{Binding Label}" Foreground="#989AAF" FontSize="11"/>
+                  <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" Foreground="#989AAF" FontSize="11"/>
                 </StackPanel>
                 <TextBlock Grid.Column="2" Classes="hint" Text="{Binding Duration}"/>
               </Grid>

@@ -40,9 +40,10 @@ public sealed class GameDialog : Window
         var discover = new Button { Content = "Find installed tools" };
         var installFf = new Button { Content = "Install FFmpeg" };
         var installVg = new Button { Content = "Install vgmstream" };
+        var installWem = new Button { Content = "Install wav2wem" };
         var launcher = new Button { Content = "Get Wwise" };
         var buttons = new WrapPanel();
-        foreach (var button in new[] { discover, installFf, installVg, launcher })
+        foreach (var button in new[] { discover, installFf, installVg, installWem, launcher })
         {
             button.Margin = new Thickness(0, 5, 5, 0);
             button.Padding = new Thickness(9, 7);
@@ -74,10 +75,11 @@ public sealed class GameDialog : Window
         {
             var selected = Choice() ?? SetupDiscovery.DefaultEncoder(Value(wav2wem), Value(console));
             bool authoring = selected == WemEncoder.WwiseConsole;
+            installWem.IsVisible = !File.Exists(Value(wav2wem));
             launcher.IsVisible = authoring && !File.Exists(Value(console));
             encoderHint.Text = authoring ? "Export uses WwiseConsole from Wwise Authoring."
                 : File.Exists(Value(wav2wem)) ? "Export uses wav2wem. In-game compatibility is experimental."
-                : "For export, browse to wav2wem.exe or select Wwise Authoring above.";
+                : "Choose Install wav2wem, browse to wav2wem.exe or select Wwise Authoring.";
         }
         encoder.SelectionChanged += (_, _) => RefreshEncoder();
         wav2wem.TextChanged += (_, _) => RefreshEncoder();
@@ -85,7 +87,18 @@ public sealed class GameDialog : Window
         RefreshEncoder();
         var save = new Button { Content = "Save and scan", Classes = { "primary" } };
         var cancel = new Button { Content = "Cancel" };
-        cancel.Click += (_, _) => Close(null);
+        CancellationTokenSource? download = null;
+        cancel.Click += (_, _) =>
+        {
+            if (download != null) download.Cancel();
+            else Close(null);
+        };
+        Closing += (_, e) =>
+        {
+            if (download == null) return;
+            e.Cancel = true;
+            download.Cancel();
+        };
         var footer = new StackPanel { Spacing = 8, Margin = new(0, 8, 0, 0) };
         footer.Children.Add(error);
         footer.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10,
@@ -165,19 +178,23 @@ public sealed class GameDialog : Window
             await Detect();
         });
         discover.Click += async (_, _) => await RunSetup(Detect);
-        async Task Install(bool isFfmpeg)
+        async Task<bool> ConfirmInstall(string message)
         {
-            string id = isFfmpeg ? "Gyan.FFmpeg" : "vgmstream.vgmstream";
-            var confirm = new Window { Title = "Install dependency", Width = 448, Height = 188,
+            var confirm = new Window { Title = "Install dependency", Width = 448, SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, CanResize = false };
-            var yes = new Button { Content = "Install for this user", Classes = { "primary" } };
+            var yes = new Button { Content = "Install", Classes = { "primary" } };
             var no = new Button { Content = "Cancel" };
             yes.Click += (_, _) => confirm.Close(true);
             no.Click += (_, _) => confirm.Close(false);
             confirm.Content = new StackPanel { Margin = new Thickness(24), Spacing = 20, Children = {
-                new TextBlock { Text = $"Download and install {id} through Windows Package Manager? Existing installations will not be upgraded.", TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { no, yes } } } };
-            if (!await confirm.ShowDialog<bool>(this)) return;
+            return await confirm.ShowDialog<bool>(this);
+        }
+        async Task Install(bool isFfmpeg)
+        {
+            string id = isFfmpeg ? "Gyan.FFmpeg" : "vgmstream.vgmstream";
+            if (!await ConfirmInstall($"Install {id} for this user through Windows Package Manager? Existing installations will not be upgraded.")) return;
             note.Text = $"Installing {id} through WinGet…";
             await DependencySetup.InstallAsync(isFfmpeg);
             await Detect();
@@ -186,6 +203,33 @@ public sealed class GameDialog : Window
         }
         installFf.Click += async (_, _) => await RunSetup(() => Install(true));
         installVg.Click += async (_, _) => await RunSetup(() => Install(false));
+        installWem.Click += async (_, _) => await RunSetup(async () =>
+        {
+            if (!await ConfirmInstall($"Download wav2wem {Wav2WemInstaller.Version} (4.8 MiB, GPLv2) from github.com/pas2k/wav2wem? " +
+                "Reprise checks the SHA-256 before saving Tools/wav2wem/wav2wem.exe. Existing files are preserved.")) return;
+            using var source = new CancellationTokenSource();
+            download = source;
+            cancel.Content = "Cancel download";
+            cancel.IsEnabled = true;
+            fields.IsEnabled = false;
+            note.Text = "Downloading and verifying wav2wem…";
+            try
+            {
+                wav2wem.Text = await Task.Run(() => Wav2WemInstaller.InstallAsync(AppFolders.Root, source.Token));
+                RefreshEncoder();
+                note.Text = "wav2wem installed and verified. Choose Save and scan to keep the path.";
+            }
+            catch (OperationCanceledException) when (source.IsCancellationRequested)
+            {
+                note.Text = "Download cancelled. No encoder was installed.";
+            }
+            finally
+            {
+                download = null;
+                fields.IsEnabled = true;
+                cancel.Content = "Cancel";
+            }
+        });
         launcher.Click += async (_, _) => await RunSetup(() =>
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.audiokinetic.com/en/download/") { UseShellExecute = true });

@@ -53,7 +53,15 @@ and rescan for WwiseConsole. No executable comes from a profile.
 
 **Automatic** prefers the configured `wav2wem.exe` when present. Use **Find
 installed tools** to locate it in `Tools`, `Tools/wav2wem` or PATH, or browse
-to a trusted binary. Reprise does not install it. Without wav2wem, Automatic
+to a trusted binary. If the encoder is missing, **Install wav2wem** asks
+before downloading [v0.1](https://github.com/pas2k/wav2wem/releases/tag/v0.1)
+directly from GitHub. This requires internet access and a writable application
+folder. WinGet is unnecessary. Reprise verifies the size and SHA-256 against
+the [tested build](audio-conversion.md#phase-9-encoder-checks), installs it
+under `Tools/wav2wem/wav2wem.exe` and fills in the path. Choose **Save and scan**
+to keep the path. Existing files are never overwritten. Cancel the download
+from the footer. A mismatched release requires review before the pin changes.
+Without wav2wem, Automatic
 only selects WwiseConsole when its Audiokinetic product metadata matches and
 the same folder contains `Wwise.exe` and `AKBase.dll`. This check does not run
 the console or guarantee that all presets work. Without either tool, browsing

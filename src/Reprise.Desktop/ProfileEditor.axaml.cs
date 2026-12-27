@@ -240,6 +240,7 @@ public partial class ProfileEditor : UserControl
         string search = TitleSearch.Text?.Trim() ?? "";
         TitleList.ItemsSource = search.Length == 0 ? draft.Titles : draft.Titles.Where(row =>
             row.Id?.Contains(search, StringComparison.Ordinal) == true ||
+            row.Category?.Contains(search, StringComparison.OrdinalIgnoreCase) == true ||
             row.Title?.Contains(search, StringComparison.OrdinalIgnoreCase) == true).ToArray();
     }
 

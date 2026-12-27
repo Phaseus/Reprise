@@ -3,8 +3,40 @@ using System.Text.Json;
 namespace Reprise.Core;
 
 public sealed record GameProfile(int SchemaVersion, string Game, Dictionary<uint, string> Titles,
-    string? BankSha256 = null, IntroPair[]? Pairs = null, string? Source = null)
+    string? BankSha256 = null, IntroPair[]? Pairs = null, string? Source = null, SoundCategory[]? Categories = null)
 {
+    public const string Uncategorized = "No Category";
+
+    public Dictionary<uint, string> CategoryIndex()
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [Uncategorized] = Uncategorized
+        };
+        Dictionary<uint, HashSet<string>> index = [];
+        foreach (var group in Categories ?? [])
+        {
+            if (group?.Ids == null || string.IsNullOrWhiteSpace(group.Name))
+                throw new InvalidDataException("Each category needs a name and an ids array.");
+            string name = group.Name.Trim();
+            if (name.Contains('\n') || name.Contains('\r'))
+                throw new InvalidDataException("Use one line per category name.");
+            names.TryAdd(name, name);
+            foreach (uint id in group.Ids)
+            {
+                if (!Titles.ContainsKey(id))
+                    throw new InvalidDataException($"Category '{name}' references missing title {id}.");
+                if (!index.TryGetValue(id, out var memberships))
+                    index[id] = memberships = [];
+                if (names[name] != Uncategorized)
+                    memberships.Add(names[name]);
+            }
+        }
+        // The editor shows one membership per line. JSON retains separate category headers.
+        return index.Where(p => p.Value.Count > 0)
+            .ToDictionary(p => p.Key, p => string.Join('\n', p.Value));
+    }
+
     private const int MaximumBytes = 4 * 1024 * 1024;
     private static readonly JsonSerializerOptions ReadOptions = new(JsonSerializerDefaults.Web)
     {
@@ -43,8 +75,8 @@ public sealed record GameProfile(int SchemaVersion, string Game, Dictionary<uint
 
     public string ToJson()
     {
-        Validate(this, null);
-        string json = JsonSerializer.Serialize(this, EditorOptions);
+        var normalized = Validate(this, null);
+        string json = JsonSerializer.Serialize(normalized, EditorOptions);
         CheckSize(System.Text.Encoding.UTF8.GetByteCount(json));
         return json;
     }
@@ -99,7 +131,23 @@ public sealed record GameProfile(int SchemaVersion, string Game, Dictionary<uint
                  p.Name is { Length: > 180 } || p.Name != null && string.IsNullOrWhiteSpace(p.Name)) ||
              pairs.SelectMany(p => new[] { p.IntroId, p.ThemeId }).Distinct().Count() != pairs.Length * 2))
             throw new InvalidDataException("Use each nonzero WEM ID only once across all pairs. Optional names must be 1–180 characters.");
-        return result;
+        var index = result.CategoryIndex();
+        return result with { Categories = SoundCategory.Group(index) };
+    }
+}
+
+public sealed record SoundCategory(string Name, uint[] Ids)
+{
+    public static string[] Split(string names) =>
+        names.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    public static SoundCategory[]? Group(Dictionary<uint, string> assignments)
+    {
+        var groups = assignments.SelectMany(p => Split(p.Value).Select(name => (Id: p.Key, Name: name)))
+            .Where(p => !p.Name.Equals(GameProfile.Uncategorized, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new SoundCategory(g.Key, g.Select(p => p.Id).Distinct().ToArray())).ToArray();
+        return groups.Length == 0 ? null : groups;
     }
 }
 
