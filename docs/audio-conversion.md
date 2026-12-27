@@ -9,12 +9,21 @@ handling remain unverified.
 
 ## Run a conversion
 
-Use Windows x64, the .NET 10 SDK and trusted local executables. The tested
+Use the .NET 10 SDK and trusted local executables. On Windows x64, the tested
 tools are FFmpeg 9.1 with either wav2wem or WwiseConsole 2024.1.5.8803
 with its Windows factory conversion presets. Supply exactly one of
 `--wav2wem` and `--wwise-console`. The CLI does not download tools. The
 [desktop editor](desktop.md) offers a confirmed download. Supply the exact
 executable paths. Reprise never opens an existing authoring project.
+
+On Linux x64 the CLI uses the native writer automatically. Supply only
+`--ffmpeg` with the path to a build that includes libvorbis. For example,
+from the repository root in a Linux shell, run
+
+```sh
+dotnet run --project src/Reprise.Cli -- convert path/to/mus.bnk 423360369 path/to/song.wav \
+  --intro 128186285 --media-root path/to/extracted --ffmpeg /path/to/ffmpeg --output path/to/new-folder
+```
 
 From the repository root in PowerShell, set the paths to your own files.
 Create the parent test folder first. Leave the individual export names free.
@@ -78,7 +87,8 @@ dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/full-song/mu
 5. With wav2wem, encode each staged part using `wav2wem input.wav -o output.wem`
    at the tool's default quality. With WwiseConsole, run `create-new-project` and `convert-external-source`
    with the Windows platform and **Vorbis Quality High** preset in a
-   temporary directory. Require `Windows/<source-id>.wem` for every part.
+   temporary directory. Linux uses the native writer described below.
+   All three paths stage `Windows/<source-id>.wem` for the target game.
    Validate RIFF framing, supported Vorbis layout, rate, channels, exact
    frame count and absence of a sample loop. Reprise checks metadata.
    Independent decoding is a separate [development check](omega-strikers.md#phase-6-round-one-conversion).
@@ -96,6 +106,58 @@ dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/full-song/mu
    paths, protected source folders and directory links are refused.
    Failure or cancellation triggers staging cleanup. A process crash can
    leave a temporary directory ending in `.tmp`.
+
+## Native Linux WEM export
+
+Reprise runs FFmpeg with `-c:a libvorbis -q:a 9` on each staged PCM16 WAV.
+The C# writer adapts the packet conversion in
+[kamus1/wem-encoder](https://github.com/kamus1/wem-encoder/blob/0b1ad96eb55dd6aab27c922694a0f8f80d2c304f/wem.py).
+It needs no separate encoder executable, Python, compiler or Wine.
+See [third-party notices](../src/Reprise.Core/NativeVorbis-NOTICES.txt).
+
+Only mono and stereo targets at 44.1 and 48 kHz with 256/2048-frame
+blocks are accepted. The writer checks the complete Vorbis setup packet
+by SHA-256 before using a precomputed stripped setup. To reproduce each
+profile, encode neutral PCM at the specified quality and extract packet
+index 2 with upstream `ogg_packets`. The two `.setup` test fixtures contain
+only those headers. Upstream `strip_setup(packet, channels).stripped`
+produces the corresponding embedded bytes. Both modes are required in
+short, long order. An unknown setup stops export.
+
+The stripped bytes match inspected Omega Strikers media. The following
+fields come from matching original WEMs in the v145 test set. The channel
+configuration is at fmt + 0x14 and the decoder allocations are at
+fmt + 0x34 and + 0x38. They differ from the upstream defaults.
+
+| Channels | Setup bytes | FNV-1 | Channel configuration | Decoder bytes (32 / 64 bit) |
+| --- | ---: | ---: | --- | --- |
+| Mono | 226 | 1539623572 | `0x4101` | 21480 / 21976 |
+| Stereo | 228 | 2786080167 | `0x3102` | 19776 / 20272 |
+
+The first audio packet primes the decoder. Subsequent packets contribute
+one quarter of the sum of adjacent block sizes in frames. A seek entry
+records the accumulated frames once they reach 16,384 and the byte delta
+to that packet's start, initially relative to the setup length prefix.
+The final Ogg granule determines the sample count and trailing trim.
+This reproduced the seek entries and trim of the inspected intro, single
+track and mono reference. The writer emits only `fmt ` and `data` chunks.
+It does not copy original authoring metadata.
+
+Ubuntu 22.04 under WSL with the portable FFmpeg 9.1 and vgmstream r2168
+passed the following offline checks using a 30.123-second synthetic tone.
+
+| Input and target | Decoded frames per channel |
+| --- | ---: |
+| WAV, Round One intro and theme at 48 kHz stereo | 644,800 and 801,104 |
+| WAV, source 477004663 with a full-track loop at 48 kHz stereo | 1,445,904 |
+| MP3, Neon Lobby at 44.1 kHz stereo | 1,328,425 |
+| Mono Ogg Vorbis, no matched media at 48 kHz | 1,445,904 |
+
+The desktop export verified a combined two-song Pak and companion project.
+For source 477004663 the native WEM matched upstream `ogg_to_wem` byte
+for byte outside the channel configuration and allocation fields.
+In-game loading, playback, seeking and loop transitions remain unverified.
+These checks do not establish support for other games or Wwise versions.
 
 ## Phase 9 encoder checks
 

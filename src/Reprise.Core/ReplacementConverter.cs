@@ -60,6 +60,8 @@ public static class ReplacementConverter
         // Refuse unsupported routes before invoking either external process.
         BankPatchPlan.Create(bank, plan, request.RepeatFullSong);
         var (rate, channels, basis) = SelectFormat(bank, Parts(plan), input);
+        if (request.Encoder == WemEncoder.NativeVorbis)
+            NativeVorbisWriter.CheckFormat(rate, channels);
         long expected = ConversionPcm.ExpectedFrames(input, rate, channels);
 
         string staging = Path.Combine(Path.GetDirectoryName(output)!, $".reprise-{Guid.NewGuid():N}.tmp");

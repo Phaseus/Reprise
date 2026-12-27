@@ -49,9 +49,9 @@ Profile JSON is read as metadata and cannot select executables.
 | Mod output root | Defaults to `Output`. Clear a custom path and save to restore the default. |
 | FFmpeg | Replacement preview for MP3, Ogg Vorbis and other supported WAV layouts, plus conversion |
 | vgmstream-cli | Decode original Vorbis WEMs |
-| WEM encoder | Automatic, wav2wem (experimental) or Wwise Authoring (advanced) |
-| wav2wem | Local executable for export without an Authoring installation |
-| WwiseConsole | Alternative encoder from an existing Wwise Authoring installation |
+| WEM encoder (Windows) | Automatic, wav2wem (experimental) or Wwise Authoring (advanced) |
+| wav2wem (Windows) | Local executable for export without an Authoring installation |
+| WwiseConsole (Windows) | Alternative encoder from an existing Wwise Authoring installation |
 
 Development builds use the directory containing `Reprise.slnx` for
 `Config` and `Output`. Standalone copies use the executable directory.
@@ -138,7 +138,16 @@ use **Browse** to supply a trusted local build.
 
 Choose **Save and scan** to remember the paths for the game. Without
 a selected game, MP3 and Ogg preview can use the verified portable FFmpeg
-install. Encoder-based export remains unavailable on Linux.
+install.
+
+Linux uses **FFmpeg** for both decoding and experimental WEM export.
+The portable build includes libvorbis. The editor automatically uses the
+native writer, even if a copied configuration specifies a Windows encoder.
+For best results use a matching original WEM. The export target must be
+mono or stereo at 44.1 or 48 kHz. If a local FFmpeg lacks libvorbis or
+produces an unknown setup, clear its path and choose **Install FFmpeg**.
+See [offline checks and limitations](audio-conversion.md#native-linux-wem-export)
+before testing a Pak in game.
 
 On Ubuntu 22.04 under WSLg, synthetic three-second stereo MP3, Ogg Vorbis
 and Wwise Vorbis WEM previews decoded to 144,000 frames at 48 kHz each.

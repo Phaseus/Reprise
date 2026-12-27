@@ -6,8 +6,15 @@ namespace Reprise.Desktop;
 public sealed record GameSettings(string Name, string Assets, string Profile, string Output,
     string Ffmpeg, string Vgmstream, string Console, string Wav2Wem = "", WemEncoder? Encoder = null)
 {
-    internal WemEncoder SelectedEncoder => Encoder ?? SetupDiscovery.DefaultEncoder(Wav2Wem, Console);
-    internal string PathFor(WemEncoder encoder) => encoder == WemEncoder.WwiseConsole ? Console : Wav2Wem;
+    internal WemEncoder SelectedEncoder => OperatingSystem.IsLinux() ? WemEncoder.NativeVorbis :
+        Encoder is WemEncoder.Wav2Wem or WemEncoder.WwiseConsole ? Encoder.Value :
+        SetupDiscovery.DefaultEncoder(Wav2Wem, Console);
+    internal string PathFor(WemEncoder encoder) => encoder switch
+    {
+        WemEncoder.NativeVorbis => Ffmpeg,
+        WemEncoder.WwiseConsole => Console,
+        _ => Wav2Wem
+    };
     public GameProfile? ReadProfile() => Profile.Length == 0 ? null : GameProfile.Load(Profile, Name);
 }
 

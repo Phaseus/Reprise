@@ -628,7 +628,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         if (!File.Exists(game.Ffmpeg))
             throw new InvalidOperationException("Choose FFmpeg in Game settings.");
         var settings = ModSettingsFor(game);
-        if (!File.Exists(settings.EncoderPath))
+        if (settings.Encoder != WemEncoder.NativeVorbis && !File.Exists(settings.EncoderPath))
             throw new InvalidOperationException(settings.Encoder == WemEncoder.Wav2Wem
                 ? "Choose Install wav2wem in Game settings, browse to wav2wem.exe or select an installed Wwise Authoring encoder."
                 : "Choose WwiseConsole.exe in Game settings or switch to wav2wem.");

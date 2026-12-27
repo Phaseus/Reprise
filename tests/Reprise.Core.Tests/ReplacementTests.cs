@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using static Reprise.Core.Tests.Fixture;
 using static Reprise.Core.Tests.MusicFixture;
 
@@ -134,9 +135,13 @@ public sealed class ReplacementTests : IDisposable
             w.Write(17u);
             w.Write(sequence);
             w.Write(0u);
-            w.Write((byte)packets.Length);
+            w.Write(checked((byte)packets.Sum(packet => packet.Length / 255 + 1)));
             foreach (var packet in packets)
-                w.Write((byte)packet.Length);
+            {
+                for (int i = 255; i <= packet.Length; i += 255)
+                    w.Write((byte)255);
+                w.Write((byte)(packet.Length % 255));
+            }
             foreach (var packet in packets)
                 w.Write(packet);
         });
@@ -157,6 +162,57 @@ public sealed class ReplacementTests : IDisposable
         return [.. Page(0, 2, 0, identification),
             .. Page(1, 0, 0, [3, .. "vorbis"u8], [5, .. "vorbis"u8]),
             .. Page(lastPage, 4, end, Enumerable.Repeat(new byte[] { 0, 0 }, 48).ToArray())];
+    }
+
+    // Only the third Vorbis header is real (FFmpeg libvorbis quality 9, no recorded audio).
+    // One short block, then 18 long blocks yield 576 + 17 * 1024 frames before trimming.
+    private static byte[] EncoderInput(byte channels, int rate, long end = 17981, bool corruptSetup = false)
+    {
+        using var header = typeof(ReplacementTests).Assembly.GetManifestResourceStream(
+            $"Reprise.Core.Tests.Fixtures.libvorbis-q9-{channels}.setup")!;
+        byte[] setup = new byte[header.Length];
+        header.ReadExactly(setup);
+        if (corruptSetup) setup[^1] ^= 1;
+        byte[] identification = [1, .. "vorbis"u8, 0, 0, 0, 0, channels, .. new byte[16], 0xB8, 1];
+        BinaryPrimitives.WriteInt32LittleEndian(identification.AsSpan(12), rate);
+        byte[][] packets = [[0xA4, 0xCA], [0x7E, 0xFA, 0x30], .. Enumerable.Repeat(new byte[] { 0x1E }, 17)];
+        return [.. Page(0, 2, 0, identification), .. Page(1, 0, 0, [3, .. "vorbis"u8], setup),
+            .. Page(2, 4, end, packets)];
+    }
+
+    [Theory]
+    [InlineData(1, 44100, "6F90865CD99CBADB9A7013E769C3D4AB91EBB555ED190D2B6C27F282790821B7")]
+    [InlineData(2, 48000, "79B1BEA59FF76F37876FC85EC42611A21F8E2B489059DBACF3FE8B44BFBA51F2")]
+    public void NativeWemMatchesReference(byte channels, int rate, string digest)
+    {
+        byte[] bytes = EncoderInput(channels, rate);
+        string input = Write("input.ogg", bytes);
+        string target = Path.Combine(directory.FullName, "output.wem");
+        NativeVorbisWriter.Write(input, target, default);
+        var audio = WemInspector.InspectFile(target).Metadata!;
+        Assert.Equal(17981, audio.SampleCount);
+        Assert.Equal(channels, audio.Channels);
+        Assert.Equal((uint)rate, audio.SampleRateHz);
+        // Independent wem.py output with the v145 channel configuration and allocation fields.
+        Assert.Throws<IOException>(() => NativeVorbisWriter.Write(input, target, default));
+        Assert.Equal(digest, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target))));
+        Assert.Equal(bytes, File.ReadAllBytes(input));
+    }
+
+    [Fact]
+    public void NativeWemRejectsUnverifiedProfilesAndInvalidTimingBeforeWriting()
+    {
+        string target = Path.Combine(directory.FullName, "output.wem");
+        foreach (byte[] bytes in new[] { Ogg(), EncoderInput(2, 32000), EncoderInput(2, 48000, corruptSetup: true),
+            EncoderInput(1, 44100, 17985), EncoderInput(1, 44100, 16000) })
+        {
+            string input = Write("input.ogg", bytes);
+            Assert.Throws<InvalidDataException>(() => NativeVorbisWriter.Write(input, target, default));
+            Assert.False(File.Exists(target));
+        }
+        string valid = Write("input.ogg", EncoderInput(2, 48000));
+        Assert.Throws<OperationCanceledException>(() => NativeVorbisWriter.Write(valid, target, new(true)));
+        Assert.False(File.Exists(target));
     }
 
     [Fact]

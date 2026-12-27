@@ -6,7 +6,7 @@ using System.Xml.Linq;
 
 namespace Reprise.Core;
 
-public enum WemEncoder { Wav2Wem, WwiseConsole }
+public enum WemEncoder { Wav2Wem, WwiseConsole, NativeVorbis }
 
 internal interface IAudioConversionTools
 {
@@ -31,9 +31,9 @@ internal sealed class AudioConversionTools(string ffmpeg, string encoderPath,
 
     public async Task EncodeAsync(string work, string[] waves, string output, CancellationToken token)
     {
-        if (encoder == WemEncoder.Wav2Wem)
+        if (encoder is WemEncoder.Wav2Wem or WemEncoder.NativeVorbis)
         {
-            // Match the existing staging contract so both encoders get identical validation.
+            // Windows is the target game platform, independent of the host.
             string folder = Directory.CreateDirectory(Path.Combine(output, "Windows")).FullName;
             foreach (string wave in waves)
             {
@@ -41,6 +41,17 @@ internal sealed class AudioConversionTools(string ffmpeg, string encoderPath,
                 string target = Path.Combine(folder, Path.GetFileNameWithoutExtension(wave) + ".wem");
                 if (File.Exists(target))
                     throw new IOException($"Refusing to overwrite staged media: {target}");
+                if (encoder == WemEncoder.NativeVorbis)
+                {
+                    string ogg = Path.ChangeExtension(wave, ".ogg");
+                    await RunAsync(ffmpeg, work, [
+                        "-nostdin", "-v", "error", "-xerror", "-n", "-protocol_whitelist", "file",
+                        "-f", "wav", "-i", wave, "-map", "0:a:0", "-c:a", "libvorbis", "-q:a", "9",
+                        "-f", "ogg", ogg
+                    ], token);
+                    await Task.Run(() => NativeVorbisWriter.Write(ogg, target, token), token);
+                    continue;
+                }
                 await RunAsync(encoderPath, work, Wav2WemArguments(wave, target), token);
                 if (!File.Exists(target))
                     throw new InvalidDataException($"wav2wem did not produce {Path.GetFileName(target)}. Check the installed CLI version.");

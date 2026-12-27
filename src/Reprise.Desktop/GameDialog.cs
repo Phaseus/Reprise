@@ -57,6 +57,13 @@ public sealed class GameDialog : Window
             () => AppFolders.FirstFolder(Path.Combine(AppFolders.Root, "Tools", "FFmpeg", "bin"), Path.Combine(AppFolders.Root, "Tools")));
         var vgm = Field("vgmstream-cli", game?.Vgmstream, "For original Vorbis WEM playback", decoderKind,
             () => AppFolders.FirstFolder(Path.Combine(AppFolders.Root, "Tools", "vgmstream"), Path.Combine(AppFolders.Root, "Tools")));
+        if (OperatingSystem.IsLinux())
+            fields.Children.Add(new TextBlock
+            {
+                Classes = { "hint" }, TextWrapping = TextWrapping.Wrap,
+                Text = "Native WEM export (experimental) uses FFmpeg with libvorbis. " +
+                    "Supports mono or stereo at 44.1 or 48 kHz. In-game playback is unverified."
+            });
         int firstEncoderField = fields.Children.Count;
         fields.Children.Add(new TextBlock { Text = "WEM encoder", FontSize = 13 });
         var encoder = new ComboBox
@@ -142,7 +149,7 @@ public sealed class GameDialog : Window
             installVg.IsVisible = !DependencySetup.IsDecoderExecutable(Value(vgm));
             if (OperatingSystem.IsLinux())
             {
-                note.Text = "Install missing decoders or browse to trusted executables. Encoder-based export is unavailable on Linux.";
+                note.Text = "Install missing tools or browse to trusted Linux executables.";
                 return;
             }
             if (!File.Exists(Value(wav2wem)))

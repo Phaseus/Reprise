@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $config = 'Config/Omega Strikers/OmegaStrikers.Community.json'
+$notices = "$root/src/Reprise.Core/NativeVorbis-NOTICES.txt"
 $profilePath = (Resolve-Path -LiteralPath $Profile).Path
 $catalog = Get-Content -LiteralPath $profilePath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($catalog.game -ne 'Omega Strikers' -or $catalog.schemaVersion -ne 1 -or !$catalog.titles) {
@@ -17,7 +18,7 @@ function New-LinuxArchive($archive, $bundle) {
     # A Windows publish has no Unix mode bits. Set them in the tar header on every host.
     $executable = [IO.UnixFileMode][Convert]::ToInt32('755', 8)
     $dataFile = [IO.UnixFileMode][Convert]::ToInt32('644', 8)
-    $files = [ordered]@{ 'Reprise' = $bundle; $config = $profilePath }
+    $files = [ordered]@{ 'Reprise' = $bundle; $config = $profilePath; 'NativeVorbis-NOTICES.txt' = $notices }
     $stream = [IO.File]::Create($archive)
     try {
         $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Compress)
@@ -66,11 +67,13 @@ function New-WindowsArchive($archive, $bundle) {
     New-Item -ItemType Directory -Path "$stage/Config/Omega Strikers", "$stage/Output" | Out-Null
     Copy-Item -LiteralPath $bundle -Destination "$stage/Reprise.exe"
     Copy-Item -LiteralPath $profilePath -Destination "$stage/$config"
+    Copy-Item -LiteralPath $notices -Destination "$stage/NativeVorbis-NOTICES.txt"
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $archive)
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $check)
     if (!(Test-Path -LiteralPath "$check/Output" -PathType Container) -or
         (Get-ChildItem -LiteralPath "$check/Output" -Force) -or
-        @(Get-ChildItem -LiteralPath $check -File -Recurse -Force).Count -ne 2 -or
+        @(Get-ChildItem -LiteralPath $check -File -Recurse -Force).Count -ne 3 -or
+        (Get-FileHash -LiteralPath "$check/NativeVorbis-NOTICES.txt").Hash -ne (Get-FileHash -LiteralPath $notices).Hash -or
         (Get-FileHash -LiteralPath "$check/Reprise.exe").Hash -ne (Get-FileHash -LiteralPath $bundle).Hash -or
         (Get-FileHash -LiteralPath "$check/$config").Hash -ne (Get-FileHash -LiteralPath $profilePath).Hash) {
         throw 'Windows archive verification failed.'
@@ -103,7 +106,7 @@ try {
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o $publish
         if ($LASTEXITCODE) { throw "Desktop publish failed for $rid." }
 
-        # Only include the runtime bundle and selected catalog. Never copy local settings or mods.
+        # Only include the runtime bundle, selected catalog and notices. Never copy local settings or mods.
         if ($rid -eq 'win-x64') { New-WindowsArchive $archive "$publish/Reprise.Desktop.exe" }
         else { New-LinuxArchive $archive "$publish/Reprise.Desktop" }
     }

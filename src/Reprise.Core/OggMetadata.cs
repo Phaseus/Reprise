@@ -9,11 +9,14 @@ internal static class OggMetadata
     private const int MaxSegments = 255;
     private static readonly uint[] CrcTable = BuildCrcTable();
 
-    public static ReplacementMetadata Read(BinaryReader reader, CancellationToken token)
+    public static ReplacementMetadata Read(BinaryReader reader, CancellationToken token,
+        Action<long, Span<byte>>? onPacket = null)
     {
         var input = reader.BaseStream;
         byte[] buffer = new byte[HeaderSize + MaxSegments + MaxSegments * 255];
         Span<byte> prefix = stackalloc byte[30];
+        // Only the WEM writer needs complete packets. Its size prefix is 16 bits.
+        byte[]? packet = onPacket == null ? null : new byte[ushort.MaxValue];
         uint serial = 0;
         long pages = 0, packets = 0, packetBytes = 0, lastGranule = 0;
         int channels = 0, rate = 0, maxFramesPerPacket = 0;
@@ -55,6 +58,12 @@ internal static class OggMetadata
             long previousPackets = packets;
             foreach (byte length in segments)
             {
+                if (packet != null)
+                {
+                    if (packetBytes + length > packet.Length)
+                        throw new InvalidDataException($"Vorbis packet {packets} exceeds the WEM size limit.");
+                    buffer.AsSpan(start, length).CopyTo(packet.AsSpan((int)packetBytes));
+                }
                 if (packetBytes < prefix.Length)
                 {
                     int copied = (int)packetBytes;
@@ -85,6 +94,7 @@ internal static class OggMetadata
                 else if (packetBytes == 0 || (prefix[0] & 1) != 0)
                     throw new InvalidDataException("Invalid Vorbis audio packet header.");
 
+                onPacket?.Invoke(packets, packet.AsSpan(0, (int)packetBytes));
                 packets++;
                 packetBytes = 0;
             }

@@ -14,7 +14,10 @@ they contain full audio sources. Installation remains manual.
 This software requires extracting the game audio yourself. You can do so via [FModel](https://github.com/4sval/FModel). 
 You may need a Mappings.usmap file in order to decrypt a game's pak file. For Omega Strikers, You can acquire it via the [Omega Strikers Modding Discord server](https://discord.gg/3MWZDfvExh) under the ```#resources``` channel.
 
-To create a mod, you will also need either Wwise installed on your local machine, or [wav2wem](https://github.com/pas2k/wav2wem) installed somewhere accessible. In the latter case, Reprise offers an automatic installer for wav2wem that pulls directly from that github. Keep in mind that wav2wem does not support mp3, so if you have mp3 files you want to convert, you'll need to either install Wwise, or convert them to wav/ogg/flac yourself.
+To create a mod, install FFmpeg in **Game settings**. Reprise decodes
+supported MP3, Ogg Vorbis and WAV replacements before encoding. Windows
+also needs [wav2wem](https://github.com/pas2k/wav2wem) or Wwise Authoring.
+Linux uses the built-in experimental WEM writer with FFmpeg's libvorbis encoder.
 
 ## Windows x64 release
 
@@ -44,8 +47,12 @@ and Ogg Vorbis or **Install vgmstream** for Wwise Vorbis WEMs. Confirm
 each download and choose **Save and scan**. The installers write to
 `Tools` beside Reprise without administrator access. You can also use
 existing Linux executables. See [Linux audio setup](docs/desktop.md#linux-audio-preview)
-for requirements and troubleshooting. Encoder-based export remains
-unsupported on Linux.
+for requirements and troubleshooting.
+
+**Install FFmpeg** also enables native WEM export for mono and stereo
+targets at 44.1 or 48 kHz. No Wine, Python or separate encoder installation
+is required. [Offline tests](docs/audio-conversion.md#native-linux-wem-export)
+cover Omega Strikers. In-game playback and loop transitions are unverified.
 
 ## Build and test
 
@@ -70,7 +77,7 @@ $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
 
 Core and CLI use only .NET libraries. Desktop uses Avalonia with NAudio
 WinMM on Windows and the system PulseAudio client on Linux.
-Phase 9 conversion uses FFmpeg plus either [wav2wem](https://github.com/pas2k/wav2wem)
+Windows conversion uses FFmpeg plus either [wav2wem](https://github.com/pas2k/wav2wem)
 (experimental) or an existing Wwise Authoring installation. WEM playback
 can require vgmstream-cli. Builds and synthetic tests need no game assets
 or external audio tools.
@@ -252,7 +259,8 @@ media byte sizes and the BKHD hash field remain unchanged. See the
 Use a supported bank, one WAV, MP3 or Ogg Vorbis file and a new output
 directory. Provide the paths to trusted local executables. The example
 uses the default Round One loop. Add `--loop-full` to repeat the entire
-song or omit `--intro` to replace just one source.
+song or omit `--intro` to replace just one source. On Linux, supply only
+`--ffmpeg /path/to/ffmpeg` in place of the Windows tool arguments.
 
 ```powershell
 $tools = @('--ffmpeg', 'path/to/ffmpeg.exe', '--wav2wem', 'path/to/wav2wem.exe')

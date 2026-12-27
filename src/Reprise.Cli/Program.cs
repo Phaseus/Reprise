@@ -3,7 +3,9 @@ using System.Text.Json.Serialization;
 using System.Globalization;
 using Reprise.Core;
 
-const string usage = """
+bool linux = OperatingSystem.IsLinux();
+string encoderOptions = linux ? "" : " (--wav2wem <executable> | --wwise-console <executable>)";
+string usage = $"""
     Usage: Reprise.Cli inspect <bank-or-directory> [--music] [--media] [--media-root <directory>] [--json]
            Reprise.Cli wem <file-or-directory> [--json]
            Reprise.Cli audio <file-or-directory> [--json]
@@ -12,7 +14,7 @@ const string usage = """
            Reprise.Cli patch <bank> <source-id> <audio-file> (--dry-run | --output <new.bnk>)
                             [--intro <source-id> [--loop-full]] [--media-root <directory>] [--json]
            Reprise.Cli convert <bank> <source-id> <audio-file> --output <new-directory>
-                              --ffmpeg <executable> (--wav2wem <executable> | --wwise-console <executable>)
+                              --ffmpeg <executable>{encoderOptions}
                               [--intro <source-id> [--loop-full]] [--media-root <directory>] [--json]
            Reprise.Cli package <conversion-directory> --original-bank <mus.bnk> --output <new.pak> [--json]
     """;
@@ -50,7 +52,8 @@ for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
         "--original-bank" => command == "package",
         "--loop-full" => command is "patch" or "convert",
         "--dry-run" => command == "patch",
-        "--ffmpeg" or "--wwise-console" or "--wav2wem" => command == "convert",
+        "--ffmpeg" => command == "convert",
+        "--wwise-console" or "--wav2wem" => command == "convert" && !linux,
         _ => false
     };
     if (!flags.Add(flag) || !allowed)
@@ -88,7 +91,7 @@ for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
 
 if ((command == "patch" && flags.Contains("--dry-run") == (destination != null)) ||
     (command == "package" && (destination == null || originalBank == null)) ||
-    (command == "convert" && (destination == null || ffmpeg == null || (console == null) == (wav2wem == null))) ||
+    (command == "convert" && (destination == null || ffmpeg == null || !linux && (console == null) == (wav2wem == null))) ||
     (flags.Contains("--loop-full") && introId == null))
 {
     Console.Error.WriteLine(usage);
@@ -120,9 +123,9 @@ try
     }
     else if (command == "convert")
     {
-        var request = new ConversionRequest(args[1], sourceId, args[3], destination!, ffmpeg!, wav2wem ?? console!,
+        var request = new ConversionRequest(args[1], sourceId, args[3], destination!, ffmpeg!, wav2wem ?? console ?? ffmpeg!,
             introId, flags.Contains("--loop-full"), mediaRoot,
-            Encoder: wav2wem == null ? WemEncoder.WwiseConsole : WemEncoder.Wav2Wem);
+            Encoder: linux ? WemEncoder.NativeVorbis : wav2wem == null ? WemEncoder.WwiseConsole : WemEncoder.Wav2Wem);
         var report = await ReplacementConverter.ConvertAsync(request, cancellation.Token);
         await WriteReport(report, PrintConversion, false);
     }
