@@ -261,3 +261,5 @@ community reference data have separate redistribution terms.
 ## Credits and Thanks
 This project would not have been possible without the documentation of the Omega Strikers modding community.
 I'd also like to thank [blals](https://github.com/WWYDF) for maintaining documentation of the Omega Strikers audio files so it was easy to test and verify everything works.
+
+I'd also like to thank my employer, [GreatDaneGames](https://greatdanegames.com/), for allowing me to use company tools for this project.
