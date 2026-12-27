@@ -1,39 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace Reprise.Core;
-
-public sealed record GameProfile(int SchemaVersion, string Game, Dictionary<uint, string> Titles,
-    string? BankSha256 = null, IntroPair[]? Pairs = null, string? Source = null)
-{
-    public static GameProfile Load(string path, string? game)
-    {
-        using var file = File.OpenRead(path);
-        if (file.Length > 4 * 1024 * 1024)
-            throw new InvalidDataException("Choose a profile smaller than 4 MiB.");
-        var result = JsonSerializer.Deserialize<GameProfile>(file, new JsonSerializerOptions(JsonSerializerDefaults.Web)
-        {
-            AllowDuplicateProperties = false, MaxDepth = 8
-        });
-        if (result is not { SchemaVersion: 1, Titles: not null } ||
-            string.IsNullOrWhiteSpace(result.Game) || result.Game.Length > 100 ||
-            result.Game != result.Game.Trim() ||
-            game != null && !string.Equals(result.Game, game, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException($"Select a version 1 profile for {game}.");
-        if (result.Titles.Any(p => p.Key == 0 || string.IsNullOrWhiteSpace(p.Value) || p.Value.Length > 180))
-            throw new InvalidDataException("Every profile title needs a nonzero WEM ID and a short name.");
-        if (result.Pairs is { Length: > 0 } pairs &&
-            (result.BankSha256 is not { Length: 64 } || !result.BankSha256.All(char.IsAsciiHexDigit) ||
-             pairs.Any(p => p == null || p.IntroId == 0 || p.ThemeId == 0 || p.IntroId == p.ThemeId ||
-                 p.Name is { Length: > 180 } || p.Name != null && string.IsNullOrWhiteSpace(p.Name)) ||
-             pairs.SelectMany(p => new[] { p.IntroId, p.ThemeId }).Distinct().Count() != pairs.Length * 2))
-            throw new InvalidDataException("Configured pairs need a bank SHA-256 and distinct, nonzero IDs.");
-        return result;
-    }
-}
-
-public sealed record IntroPair(uint IntroId, uint ThemeId, string? Name = null);
 
 public sealed record LibraryTrack(uint Id, string Title, string? AudioPath, string? BankPath,
     double? DurationMs, uint? IntroId, double? IntroMs, bool CanPackage, string? Issue, string? SetName = null)

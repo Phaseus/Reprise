@@ -32,6 +32,8 @@ public sealed class GameDialog : Window
             () => AppFolders.Extracted(Value(name)));
         var profile = Field("Title and loop profile   ·   Optional", game?.Profile, "JSON profile, or leave blank for WEM IDs", "json",
             () => Directory.CreateDirectory(AppFolders.Config).FullName);
+        var editProfile = new Button { Content = "Config Editor", Classes = { "active" } };
+        fields.Children.Add(editProfile);
         var output = Field("Mod output root   ·   Clear to restore the default",
             string.IsNullOrWhiteSpace(game?.Output) ? AppFolders.Output : game.Output, AppFolders.Output, "folder",
             () => Directory.CreateDirectory(AppFolders.Output).FullName);
@@ -130,13 +132,13 @@ public sealed class GameDialog : Window
         }
         async Task RunSetup(Func<Task> action)
         {
-            buttons.IsEnabled = save.IsEnabled = cancel.IsEnabled = false;
+            editProfile.IsEnabled = buttons.IsEnabled = save.IsEnabled = cancel.IsEnabled = false;
             error.Text = "";
             try { await action(); }
             catch (Exception ex) { error.Text = ex.Message; note.Text = "Check paths or choose Browse to configure manually."; }
-            finally { buttons.IsEnabled = save.IsEnabled = cancel.IsEnabled = true; }
+            finally { editProfile.IsEnabled = buttons.IsEnabled = save.IsEnabled = cancel.IsEnabled = true; }
         }
-        Opened += async (_, _) => await RunSetup(async () =>
+        async Task RefreshProfiles()
         {
             var catalog = await Task.Run(() => SetupDiscovery.Presets(AppFolders.Root));
             options = catalog.Profiles;
@@ -147,6 +149,19 @@ public sealed class GameDialog : Window
             picker.SelectedIndex = Value(profile) == "" ? 0 : index < 0 ? -1 : index + 1;
             updating = false;
             if (catalog.Errors.Count > 0) error.Text = $"Skipped {catalog.Errors.Count} invalid profile(s). {catalog.Errors[0]}";
+        }
+        editProfile.Click += async (_, _) => await RunSetup(async () =>
+        {
+            var editor = new ProfileEditor(Value(name), Value(profile));
+            if (await editor.ShowDialogAsync(this) is not { } savedProfile) return;
+            name.Text = savedProfile.Game;
+            profile.Text = savedProfile.Path;
+            await RefreshProfiles();
+            note.Text = "Profile saved. Choose Save and scan to apply it.";
+        });
+        Opened += async (_, _) => await RunSetup(async () =>
+        {
+            await RefreshProfiles();
             await Detect();
         });
         discover.Click += async (_, _) => await RunSetup(Detect);

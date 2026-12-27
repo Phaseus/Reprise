@@ -33,6 +33,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     private LoopList Custom => Replacement ? Current.ReplacementLoops :
         InSet ? Current.SetLoops : Current.OriginalLoops;
     private IReadOnlyList<LibraryTrack> tracks = [];
+    internal IReadOnlyList<LibraryTrack> LibraryTracks => tracks;
     private LibraryTrack? track;
     private Player? player;
     private CancellationTokenSource? loading;

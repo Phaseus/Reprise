@@ -19,10 +19,16 @@
             </StackPanel>
           </DataTemplate></ComboBox.ItemTemplate>
         </ComboBox>
-        <Button Grid.Column="4" Click="Import" IsEnabled="{Binding !Exporting}">
+        <TabStrip Grid.Column="3" x:Name="Sections" SelectedIndex="0" HorizontalAlignment="Left" Margin="28,0,0,0"
+                  VerticalAlignment="Center" IsEnabled="{Binding !IsWorking}" AutomationProperties.Name="Workspace">
+          <TabStrip.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></TabStrip.ItemsPanel>
+          <TabStripItem Content="Sound Library" FontSize="14" Padding="10,8"/>
+          <TabStripItem Content="Config Editor" FontSize="14" Padding="10,8"/>
+        </TabStrip>
+        <Button Grid.Column="4" Click="Import" IsEnabled="{Binding !Exporting}" IsVisible="{Binding #LibraryPage.IsVisible}">
           <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="M11 3H13V11H21V13H13V21H11V13H3V11H11Z" Width="13" Height="13"/><TextBlock Text="Import audio"/></StackPanel>
         </Button>
-        <Border Grid.Column="5" Margin="10,0,14,0" ToolTip.Tip="{Binding ExportHint}">
+        <Border Grid.Column="5" Margin="10,0,14,0" ToolTip.Tip="{Binding ExportHint}" IsVisible="{Binding #LibraryPage.IsVisible}">
           <Button Classes="primary" Click="Export" IsEnabled="{Binding CanExport}">
             <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="M11 16V6L7 10L5 8L12 1L19 8L17 10L13 6V16Z M3 14H5V20H19V14H21V22H3Z"/><TextBlock Text="Export mod"/></StackPanel>
           </Button>
@@ -33,11 +39,12 @@
       </Grid>
     </Border>
 
-    <Grid Grid.Row="1" ColumnDefinitions="298,*">
+    <ContentControl Grid.Row="1" x:Name="ConfigPage" IsVisible="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+    <Grid Grid.Row="1" x:Name="LibraryPage" ColumnDefinitions="298,*">
       <Border Background="#16171F" BorderThickness="0,0,1,0" BorderBrush="{StaticResource Line}">
         <Grid RowDefinitions="Auto,Auto,*,Auto">
           <Grid ColumnDefinitions="*,Auto" Margin="22,23,21,15">
-            <TextBlock Text="Music library" FontSize="17" FontWeight="SemiBold"/>
+            <TextBlock Text="Sound Library" FontSize="17" FontWeight="SemiBold"/>
             <Border Grid.Column="1" CornerRadius="6" Padding="8,3" Background="#292A36"><TextBlock Text="{Binding Count}" FontSize="12" Foreground="#C6C6D5"/></Border>
           </Grid>
           <TextBox Grid.Row="1" Margin="17,0,17,14" Watermark="Search by title or ID" Text="{Binding Query, Mode=TwoWay}" Height="38">

@@ -19,6 +19,39 @@ Put custom profiles under separate filenames to avoid update conflicts.
 The smaller development profile covers the tested Round One pair. Community catalogs
 and personal paths stay outside the repository.
 
+## Creating and sharing profiles
+
+1. Select **Config Editor** beside **Sound Library** at the top of the window.
+   Switching tabs keeps your draft. You can also open the editor from **Add game**
+   or **Game settings**. It opens the selected profile if one exists. Choose
+   **New** to start fresh or **Open JSON** to read another profile.
+2. Enter the game name and an optional public source credit. Use **Add
+   title** to enter a decimal WEM ID and its title. From the library,
+   **Add missing library tracks** includes unfiltered tracks for the current
+   game and keeps existing titles. Replace generic track names as needed.
+   Searching only changes which rows are visible.
+3. For paired music, open **Intro and theme pairs** and choose **Read from
+   bank** to hash the original SoundBank. Add the two IDs in playback order
+   and an optional label. A version 1 profile supports one bank hash.
+4. **Edit JSON** exposes the same profile as editable text. **Apply JSON**
+   returns to the form. Invalid JSON stays in the editor for correction.
+   **Validate** checks the profile structure. It cannot verify game playback.
+5. **Copy JSON** copies the validated profile to the clipboard. **Save a
+   copy** proposes a new JSON file under `Config/<game>`. Choose a different
+   filename if it already exists. The original file stays unchanged.
+6. From game setup, saving selects the new profile. Choose **Save and scan**
+   to apply it. From the library, choose the saved profile in **Game settings**
+   when ready. Share the JSON file only. Recipients can use **Browse** in
+   game setup or put it under `Config/<game>` and reopen setup.
+
+The editor excludes local paths and executable settings. Everything you type
+in a title, name or credit is public when you share the file. Unsupported
+fields are rejected during editing to avoid silently dropping data. A profile
+can label tracks for other games. It does not add support for new bank layouts
+or packaging formats.
+
+## Example profile
+
 Here is a minimal example for the verified Omega Strikers music bank.
 
 ```json

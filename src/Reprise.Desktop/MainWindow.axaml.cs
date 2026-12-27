@@ -12,6 +12,8 @@ public partial class MainWindow : Window
     private bool updating;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private bool playing;
+    private GameSettings? profileGame;
+    private IReadOnlyList<LibraryTrack>? profileLibrary;
 
     public MainWindow()
     {
@@ -54,11 +56,12 @@ public partial class MainWindow : Window
         {
             if (!updating && PairChoice.SelectedIndex >= 0) Model.SetFull(PairChoice.SelectedIndex == 1);
         };
+        Sections.SelectionChanged += (_, _) => SelectSection();
         AddHandler(DragDrop.DragOverEvent, (_, e) => e.DragEffects =
-            e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None);
+            LibraryPage.IsVisible && e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None);
         AddHandler(DragDrop.DropEvent, async (_, e) =>
         {
-            if (e.DataTransfer.TryGetFiles()?.FirstOrDefault()?.TryGetLocalPath() is string path)
+            if (LibraryPage.IsVisible && e.DataTransfer.TryGetFiles()?.FirstOrDefault()?.TryGetLocalPath() is string path)
                 await LoadImport(path);
         });
         timer.Tick += (_, _) =>
@@ -67,9 +70,16 @@ public partial class MainWindow : Window
             playing = Model.Playing;
         };
         Opened += (_, _) => { timer.Start(); Model.Initialize(); };
-        Closing += (_, e) =>
+        Closing += async (_, e) =>
         {
-            if (Model.Exporting) { Model.Cancel(); e.Cancel = true; }
+            if (Model.Exporting) { Model.Cancel(); e.Cancel = true; return; }
+            if (ConfigPage.Content is ProfileEditor editor && (editor.Busy || editor.HasChanges))
+            {
+                e.Cancel = true;
+                Sections.SelectedIndex = 1;
+                await editor.RequestCloseAsync();
+                if (ConfigPage.Content == null) Close();
+            }
         };
         Closed += (_, _) => { timer.Stop(); Model.Dispose(); };
     }
@@ -99,7 +109,7 @@ public partial class MainWindow : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Handled || e.Source is TextBox or ComboBox || Model.Exporting) return;
+        if (!LibraryPage.IsVisible || e.Handled || e.Source is TextBox or ComboBox || Model.Exporting) return;
         if (Model.HasAudio && e.Key is Key.Add or Key.OemPlus)
         {
             Place.IsChecked = true;
@@ -183,6 +193,32 @@ public partial class MainWindow : Window
             return Model.ImportModAsync(path, ConfirmImport);
         Model.Status = "Drop a WAV, MP3, Ogg Vorbis, Pak or Reprise project file.";
         return Task.CompletedTask;
+    }
+
+    private void SelectSection()
+    {
+        bool editing = Sections.SelectedIndex == 1;
+        LibraryPage.IsVisible = !editing;
+        ConfigPage.IsVisible = editing;
+        if (!editing) return;
+        if (Model.Playing) Model.TogglePlay();
+        if (ConfigPage.Content is ProfileEditor existing &&
+            (existing.Busy || (profileGame == Model.Game && profileLibrary == Model.LibraryTracks) || existing.HasChanges))
+            return;
+        var game = Model.Game;
+        profileGame = game;
+        profileLibrary = Model.LibraryTracks;
+        var editor = new ProfileEditor(game?.Name ?? "", game?.Profile ?? "", profileLibrary);
+        editor.Finished += saved =>
+        {
+            if (saved != null)
+                Model.Status = $"Saved {saved.Path}. Select it in Add game or Game settings to apply it.";
+            ConfigPage.Content = null;
+            profileLibrary = null;
+            profileGame = null;
+            Sections.SelectedIndex = 0;
+        };
+        ConfigPage.Content = editor;
     }
 
     private async void Settings(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Configure(Model.Game);

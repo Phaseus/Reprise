@@ -51,6 +51,11 @@ or external audio tools.
 
 ## Use the desktop editor
 
+Select **Config Editor** beside **Sound Library** in the main header to create or share a game profile.
+Add missing tracks from the current library, edit titles and optional
+intro/theme pairs, or edit the JSON directly. **Save a copy** writes a new
+file. See [creating and sharing profiles](docs/game-specific-settings.md#creating-and-sharing-profiles).
+
 Select **Add game**, choose a bundled [game profile](docs/game-specific-settings.md)
 or use Generic, then enter the extracted audio folder. Setup detects local
 audio tools and offers optional WinGet installs for FFmpeg and vgmstream.
