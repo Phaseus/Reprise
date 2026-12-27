@@ -14,6 +14,7 @@ internal sealed class ReconcileDialog : Window
     private readonly Button open = new() { Content = "Choose Pak files" };
     private readonly Button save = new() { Content = "Export combined mod", Classes = { "primary" }, IsEnabled = false };
     private readonly Button cancel = new() { Content = "Close" };
+    private readonly TextBlock guide = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#B5EBE3") };
     private readonly Dictionary<uint, string> choices = [];
     private readonly string bank;
     private readonly string directory;
@@ -21,10 +22,10 @@ internal sealed class ReconcileDialog : Window
     private MusicReconciler? session;
     private CancellationTokenSource? operation;
 
-    public ReconcileDialog(string bank, string directory, Func<uint, string> title)
+    public ReconcileDialog(string bank, string directory, Func<uint, string> title, bool showTutorial = false)
     {
         (this.bank, this.directory, this.title) = (bank, directory, title);
-        Title = "Music Reconciler";
+        Title = "Mod Reconciler";
         Width = 720;
         Height = 580;
         MinWidth = 540;
@@ -36,10 +37,23 @@ internal sealed class ReconcileDialog : Window
             Grid.SetRow(control, row);
             layout.Children.Add(control);
         }
-        Add(new TextBlock { Text = "Music Reconciler", FontSize = 22, FontWeight = FontWeight.SemiBold }, 0);
-        Add(open, 1);
+        Add(new TextBlock { Text = "Mod Reconciler", FontSize = 22, FontWeight = FontWeight.SemiBold }, 0);
+        var toggle = new Button { HorizontalAlignment = HorizontalAlignment.Right };
+        void ShowGuide(bool visible)
+        {
+            toggle.Content = visible ? "Hide tutorial" : "Show tutorial";
+            guide.IsVisible = visible;
+            UpdateGuide();
+        }
+        toggle.Click += (_, _) => ShowGuide(!guide.IsVisible);
+        ShowGuide(showTutorial);
+        var actions = new Grid { ColumnDefinitions = new("*,Auto") };
+        Grid.SetColumn(toggle, 1);
+        actions.Children.Add(open);
+        actions.Children.Add(toggle);
+        Add(new StackPanel { Spacing = 8, Children = { actions, guide } }, 1);
         Add(new ScrollViewer { Content = rows }, 2);
-        status.Text = "Select two or more Omega Strikers music mods together. Only uncompressed Pak v3 music packages are supported.";
+        status.Text = "Select two or more Omega Strikers audio mods together. Only uncompressed Pak v3 audio packages are supported.";
         Add(status, 3);
         Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Spacing = 8, Children = { cancel, save } }, 4);
@@ -54,6 +68,12 @@ internal sealed class ReconcileDialog : Window
             operation.Cancel();
         };
         Closed += (_, _) => session?.Dispose();
+    }
+
+    private void UpdateGuide()
+    {
+        if (guide.IsVisible)
+            guide.Text = ReconcilerGuide.Describe(session?.Options, choices);
     }
 
     private async Task RunAsync(Func<CancellationToken, Task<string?>> action)
@@ -72,6 +92,7 @@ internal sealed class ReconcileDialog : Window
             cancel.Content = "Close";
             open.IsEnabled = rows.IsEnabled = true;
             save.IsEnabled = session != null;
+            UpdateGuide();
         }
         if (result != null) Close(result);
     }
@@ -80,16 +101,17 @@ internal sealed class ReconcileDialog : Window
     {
         var files = await StorageProvider.OpenFilePickerAsync(new()
         {
-            Title = "Select two or more music mods", AllowMultiple = true,
+            Title = "Select two or more audio mods", AllowMultiple = true,
             SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(
                 AppFolders.FirstFolder(directory, AppFolders.Output)),
-            FileTypeFilter = [new("Music mods") { Patterns = ["*.pak"] }]
+            FileTypeFilter = [new("Audio mods") { Patterns = ["*.pak"] }]
         });
         if (files.Count == 0) return null;
         var paths = files.Select(f => f.TryGetLocalPath() ?? throw new IOException("Select local files.")).ToArray();
         session?.Dispose();
         session = null;
         choices.Clear();
+        UpdateGuide();
         rows.Children.Clear();
         status.Text = "Checking packages, banks and audio…";
         session = await Task.Run(() => MusicReconciler.OpenAsync(bank, paths, token), token);
@@ -124,6 +146,8 @@ internal sealed class ReconcileDialog : Window
                 picker.SelectionChanged += (_, _) =>
                 {
                     if (picker.SelectedIndex >= 0) choices[group.Key] = options[picker.SelectedIndex].Package;
+                    else choices.Remove(group.Key);
+                    UpdateGuide();
                 };
                 panel.Children.Add(picker);
             }

@@ -1,5 +1,29 @@
 # Reprise Desktop
 
+## Interactive tutorial
+
+On first launch, choose **Start tutorial** or **Skip**. Reprise remembers
+either choice (including closing the prompt) by creating `Reprise.local.json`
+beside the executable, even before you add a game. Copies with an existing
+settings file go straight to the workspace. Open **Help → Interactive
+tutorial** in the lower right at any time to start again.
+
+The guide highlights controls in the real workspace. Choose a topic from
+the list or use **Back** and **Next**. You can skip any step. **End tutorial**
+and **Finish** leave your edits in place. Normal saves, imports and exports
+have their usual effects. Moving between lessons never confirms them for you.
+
+For a first profile, start with the extracted audio folder and **Generic**.
+In **Config Editor**, add a title for a numbered file, type one category per
+line, validate, and save a copy. Apply the new JSON in **Game settings**.
+In **Sound Library**, check the bank and WEM ID before importing a replacement.
+The original bank stays untouched. A profile supplies names and optional
+playlist information. It cannot add export support for a new game.
+
+To practice without game assets, jump to **Set loop points** and import a
+local PCM16 WAV with no game selected. Try **Continuous**, then **Play from A**.
+The guide shows the current loop times. Standalone audio is preview-only.
+
 ## First session
 
 Run `dotnet run --project src/Reprise.Desktop` or open
@@ -37,12 +61,12 @@ they use the default output, extracted audio or tool location. Import
 looks for `ReplacementAudio` under a sibling `Reprise-Assets` folder,
 then the user's Music folder.
 
-Setup fills blank tool fields from previous game settings, portable
+On Windows, setup fills blank tool fields from previous game settings, portable
 `Tools/FFmpeg/bin` and `Tools/vgmstream` folders, standard Windows program
 directories, WinGet links, WWISEROOT and PATH. **Find installed tools**
 rescans. Clear a stale path first. Review paths before saving.
 
-Missing FFmpeg and vgmstream have individual, confirmed WinGet install
+On Windows, missing FFmpeg and vgmstream have individual, confirmed WinGet install
 actions. They request user scope from the winget source with exact IDs
 `Gyan.FFmpeg` and `vgmstream.vgmstream`, without upgrading existing tools.
 They require Windows App Installer and internet access. If agreements
@@ -78,6 +102,54 @@ decoded PCM per song. Compatible PCM16 files can play directly.
 The player decodes on demand and computes a short-window RMS envelope.
 Waveform height is scaled for readability. Output volume applies to the
 player only.
+
+## Linux audio preview
+
+Reprise sends mono or stereo PCM16 to the default PulseAudio output.
+Use a running PulseAudio server or the PulseAudio compatibility service
+on PipeWire. The client libraries `libpulse-simple.so.0` and `libpulse.so.0`
+come from `libpulse0` on Ubuntu. WSLg provides the server, but the Ubuntu
+distribution still needs the client libraries. On a minimal Ubuntu 22.04
+WSLg installation, also check for `libice6` and `libsm6` if the window
+fails to open.
+
+Drop a PCM16 WAV into the editor to test playback without a game or
+decoder. For compressed audio, open **Add game** or **Game settings**.
+Reprise checks previously saved paths, portable executables in `Tools`
+and absolute directories on the Linux `PATH`. Clear stale paths and use
+**Find installed tools** to search again. Review the detected paths or
+use **Browse** to choose trusted Linux executables.
+
+If a tool is missing, use its install button and confirm the download.
+
+| Action | Preview formats | Linux x64 download | Installed path |
+| --- | --- | --- | --- |
+| **Install FFmpeg** | MP3, Ogg Vorbis and supported non-PCM16 WAV | [FFmpeg 9.1 LGPL build](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45), 56 MiB | `Tools/FFmpeg/bin/ffmpeg` |
+| **Install vgmstream** | Wwise Vorbis WEM | [vgmstream r2168](https://github.com/vgmstream/vgmstream/releases/tag/r2168), 3.4 MiB | `Tools/vgmstream/vgmstream-cli` |
+
+The downloads require internet access and a writable folder on a filesystem
+that permits execution. FFmpeg extraction uses `/usr/bin/tar` and
+`/usr/bin/xz` (`xz-utils` on Ubuntu). Allow about 200 MiB of temporary
+and installed space for FFmpeg. Reprise checks the size and SHA-256 of
+both the archive and the extracted program. It saves only the requested
+executable, leaves existing files intact and offers **Cancel download**.
+No system packages are installed. If a pinned release becomes unavailable,
+use **Browse** to supply a trusted local build.
+
+Choose **Save and scan** to remember the paths for the game. Without
+a selected game, MP3 and Ogg preview can use the verified portable FFmpeg
+install. Encoder-based export remains unavailable on Linux.
+
+On Ubuntu 22.04 under WSLg, synthetic three-second stereo MP3, Ogg Vorbis
+and Wwise Vorbis WEM previews decoded to 144,000 frames at 48 kHz each.
+The Reprise output stream reproduced the 400 Hz test tone in all three
+cases. This check covers the pinned downloads and synthetic files.
+
+If the player reports a connection error, check the audio service and
+default output in the same desktop session, then press **Play** again.
+Under WSLg, check that `PULSE_SERVER` points at the WSLg socket.
+The Linux player requests 50 ms of buffering. The playhead tracks frames
+submitted for playback and can lead the audible output by the device latency.
 
 ## Fades
 
@@ -200,7 +272,7 @@ creates two files in the game's output directory.
   Share only the Pak.
 
 Reprise uses the [converter](audio-conversion.md), [package writer](mod-packaging.md)
-and Music Reconciler to verify the output before publishing. Existing outputs
+and Mod Reconciler to verify the output before publishing. Existing outputs
 are protected. Intermediate conversions are temporary. No files are installed
 or removed from the game. Custom timing still needs in-game testing.
 
@@ -213,7 +285,7 @@ when available. A mismatched project is rejected. Reprise asks before
 replacing edits on matching songs and keeps other songs in the workspace.
 Changes made since the last export are held in memory until you export again.
 
-With only a compatible music Pak, Reprise decodes WEMs using vgmstream
+With only a compatible audio Pak, Reprise decodes WEMs using vgmstream
 and recovers supported timing from the bank. A theme without its intro
 stays a theme-only replacement. Encoded audio has fades baked in and
 re-exporting it can reduce quality. Discarded audio, inactive loops and
@@ -228,10 +300,16 @@ from FModel into the folder or its Media subfolder. Click **Rescan game
 audio** beside **Add game**. Keep a single copy of each numeric WEM in
 the scanned tree. The waveform drop target imports replacement audio.
 
-## Music Reconciler
+## Mod Reconciler
+
+Choose **Help → Mod Reconciler tutorial** to jump to the final lesson.
+With one supported original bank loaded, **Open reconciler** starts a guide
+inside Mod Reconciler. It tracks unresolved choices, points out linked
+parts and explains when to export. **Show tutorial** and **Hide tutorial**
+toggle the guide without changing your selections.
 
 Select the game with the supported original Omega Strikers bank. Open
-**Music Reconciler** below the library and select 2–64 local Pak files
+**Mod Reconciler** below the library and select 2–64 local Pak files
 together. Review each WEM ID, track title, duration and source package.
 Identical independent audio is included once. For conflicts, choose a
 source from the dropdown. A full-song repeat changes shared playlist
@@ -248,7 +326,7 @@ WEMs are byte-identical, different timing requires a choice. If no selected
 track needs bank edits, the combined Pak contains only WEMs. The original
 game bank is still needed to identify supported sources.
 
-The reader accepts uncompressed Pak v3 music overlays mounted at the
+The reader accepts uncompressed Pak v3 audio overlays mounted at the
 Omega Strikers `WwiseAudio/` folder with numeric `Media/*.wem` files and
 an optional `Event/mus.bnk`, or directly at `WwiseAudio/Media/` with
 numeric WEM filenames. It rejects extra assets, unsupported bank revisions,
@@ -270,7 +348,10 @@ them. Reprise currently generates mods only.
 
 The MVVM window binds to `Workspace`. Core owns profile validation,
 library discovery, PCM decoding, waveform analysis and deterministic
-loop playback. Windows output uses NAudio.WinMM 2.4.0. The UI uses
+loop playback. Windows output uses NAudio.WinMM 2.4.0. Linux loads the
+system PulseAudio client on demand. Ubuntu lists the client under
+LGPL-2.1-or-later. The release archives omit the PulseAudio libraries and
+server. The UI uses
 Avalonia Desktop, Fluent and Inter 11.3.24. Their package metadata declares
 MIT licensing. Review package notices, native dependencies, font licenses
 and external tool terms before redistribution. The test build includes

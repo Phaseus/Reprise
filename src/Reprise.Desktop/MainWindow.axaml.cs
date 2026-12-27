@@ -18,6 +18,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        tutorial = new Tutorial(Model);
+        GuideBar.DataContext = tutorial;
+        tutorial.LessonChanged += ShowLesson;
         DataContext = Model;
         SizeChanged += (_, e) =>
         {
@@ -31,6 +34,8 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName is null or nameof(Model.RegionIndex) or nameof(Model.Filtered))
                 Synchronize();
+            if (e.PropertyName == null && tutorial.Active && !Model.IsWorking)
+                ShowLesson();
         };
         GamePicker.SelectionChanged += async (_, _) =>
         {
@@ -69,7 +74,12 @@ public partial class MainWindow : Window
             if (playing || Model.Playing) Model.Tick();
             playing = Model.Playing;
         };
-        Opened += (_, _) => { timer.Start(); Model.Initialize(); };
+        Opened += async (_, _) =>
+        {
+            timer.Start();
+            Model.Initialize();
+            if (Model.IsFirstLaunch) await OfferTutorialAsync();
+        };
         Closing += async (_, e) =>
         {
             if (Model.Exporting) { Model.Cancel(); e.Cancel = true; return; }
@@ -151,10 +161,10 @@ public partial class MainWindow : Window
         {
             var files = await StorageProvider.OpenFilePickerAsync(new()
             {
-                Title = "Open a Reprise project or music Pak",
+                Title = "Open a Reprise project or audio Pak",
                 SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(
                     AppFolders.FirstFolder(Model.ExportDirectory, AppFolders.Output)),
-                FileTypeFilter = [new("Music mods") { Patterns = ["*.reprise", "*.pak"] }]
+                FileTypeFilter = [new("Audio mods") { Patterns = ["*.reprise", "*.pak"] }]
             });
             if (files.FirstOrDefault()?.TryGetLocalPath() is string path) await LoadImport(path);
         }
@@ -217,6 +227,7 @@ public partial class MainWindow : Window
             profileLibrary = null;
             profileGame = null;
             Sections.SelectedIndex = 0;
+            if (saved != null) tutorial.ProfileSaved(saved.Path);
         };
         ConfigPage.Content = editor;
     }
@@ -293,7 +304,8 @@ public partial class MainWindow : Window
         try
         {
             if (Model.Playing) Model.TogglePlay();
-            var dialog = new ReconcileDialog(Model.OriginalBank, Model.ExportDirectory, Model.MusicTitle);
+            var dialog = new ReconcileDialog(Model.OriginalBank, Model.ExportDirectory, Model.MusicTitle,
+                tutorial.Active && tutorial.Current.Topic == TutorialTopic.Reconcile);
             if (await dialog.ShowDialog<string?>(this) is { } output)
                 Model.Status = $"Verified combined package   ·   {output}";
         }

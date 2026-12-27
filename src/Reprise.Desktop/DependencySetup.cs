@@ -11,6 +11,9 @@ internal static class DependencySetup
 
     internal static ToolPaths Discover()
     {
+        if (OperatingSystem.IsLinux())
+            return FindLinuxTools(AppFolders.Root, Environment.GetEnvironmentVariable("PATH") ?? "");
+
         string[] programs = [Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Path.Combine(Local, "Programs")];
         var paths = new List<string> { Path.Combine(Microsoft, "WinGet", "Links") };
@@ -29,6 +32,27 @@ internal static class DependencySetup
             paths.AddRange((Environment.GetEnvironmentVariable("PATH", target) ?? "").Split(';')
                 .Select(s => Environment.ExpandEnvironmentVariables(s.Trim().Trim('"'))));
         return SetupDiscovery.FindTools(paths, programs.Select(dir => Path.Combine(dir, "Audiokinetic")));
+    }
+
+    internal static ToolPaths FindLinuxTools(string root, string searchPath)
+    {
+        var directories = searchPath.Split(':', StringSplitOptions.RemoveEmptyEntries)
+            .Where(Path.IsPathFullyQualified).Prepend(Path.Combine(root, "Tools")).Distinct().ToArray();
+        string? Find(LinuxDecoderInstaller decoder)
+        {
+            var portable = Path.Combine(root, decoder.RelativePath);
+            if (IsDecoderExecutable(portable)) return portable;
+            return directories.Select(dir => Path.Combine(dir, Path.GetFileName(portable))).FirstOrDefault(IsDecoderExecutable);
+        }
+        return new(Find(LinuxDecoderInstaller.Ffmpeg), Find(LinuxDecoderInstaller.Vgmstream), null);
+    }
+
+    internal static bool IsDecoderExecutable(string path)
+    {
+        if (!File.Exists(path)) return false;
+        if (OperatingSystem.IsWindows()) return path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+        const UnixFileMode execute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+        return Path.IsPathFullyQualified(path) && (File.GetUnixFileMode(path) & execute) != 0;
     }
 
     internal static async Task InstallAsync(bool ffmpeg)

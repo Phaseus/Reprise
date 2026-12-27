@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using Reprise.Core;
 
 namespace Reprise.Desktop;
@@ -22,6 +23,26 @@ public partial class ProfileEditor : UserControl
     internal event Action<ProfileOption?>? Finished;
     internal bool HasChanges => JsonSerializer.Serialize(Draft) != baseline || Raw.IsVisible && Raw.Text != originalJson;
     internal bool Busy => !Page.IsEnabled;
+
+    internal void ShowTutorialTab(TutorialTopic topic)
+    {
+        if (Form.IsVisible && topic != TutorialTopic.Save)
+            ProfileTabs.SelectedIndex = topic == TutorialTopic.Pairs ? 1 : 0;
+    }
+
+    internal Control TutorialTarget(TutorialTopic topic)
+    {
+        if (topic == TutorialTopic.Save) return ValidateButton;
+        if (Raw.IsVisible) return SwitchMode;
+        if (topic == TutorialTopic.Pairs) return ReadBank;
+        if (topic == TutorialTopic.Categories)
+        {
+            var field = TitleList.GetVisualDescendants().OfType<TextBox>()
+                .FirstOrDefault(box => box.Classes.Contains("category") && box.DataContext is TitleRow);
+            if (field != null) return field;
+        }
+        return ImportTracks.IsVisible && topic == TutorialTopic.Titles ? ImportTracks : AddTitleButton;
+    }
 
     public ProfileEditor() : this("", "") { }
 

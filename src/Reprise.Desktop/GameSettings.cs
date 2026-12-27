@@ -16,11 +16,13 @@ public sealed record Preferences(string? LastGame, GameSettings[] Games)
     // Portable local preferences are separate from the shareable, data-only game profile.
     private static readonly string FilePath = Path.Combine(AppContext.BaseDirectory, "Reprise.local.json");
 
-    public static Preferences Read()
+    // An empty preferences file records a first launch even if no game was added.
+    public static Preferences? Read(string? path = null)
     {
-        if (!File.Exists(FilePath))
-            return new(null, []);
-        using var file = File.OpenRead(FilePath);
+        path ??= FilePath;
+        if (!File.Exists(path))
+            return null;
+        using var file = File.OpenRead(path);
         if (file.Length > 1024 * 1024)
             throw new InvalidDataException("Reprise.local.json exceeds 1 MiB.");
         var config = JsonSerializer.Deserialize<Preferences>(file);
@@ -34,14 +36,15 @@ public sealed record Preferences(string? LastGame, GameSettings[] Games)
         return config;
     }
 
-    public void Save()
+    public void Save(string? path = null, bool overwrite = true)
     {
-        string temp = FilePath + $".{Guid.NewGuid():N}.tmp";
+        path ??= FilePath;
+        string temp = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 JsonSerializer.Serialize(file, this, new JsonSerializerOptions { WriteIndented = true });
-            File.Move(temp, FilePath, overwrite: true);
+            File.Move(temp, path, overwrite);
         }
         finally
         {

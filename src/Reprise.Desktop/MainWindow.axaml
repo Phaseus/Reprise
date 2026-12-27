@@ -3,7 +3,13 @@
         x:Class="Reprise.Desktop.MainWindow" x:DataType="d:Workspace"
         Width="1220" Height="804" MinWidth="1020" MinHeight="690"
         Title="Reprise" WindowStartupLocation="CenterScreen" DragDrop.AllowDrop="True">
-  <Grid RowDefinitions="72,*,42">
+  <Window.Styles>
+    <Style Selector=":is(TemplatedControl).tutorialTarget">
+      <Setter Property="BorderBrush" Value="#82E1D5"/>
+      <Setter Property="BorderThickness" Value="2"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="72,Auto,*,42">
     <Border Background="#181921" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="24,0">
       <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto">
         <StackPanel Orientation="Horizontal" Spacing="11" VerticalAlignment="Center">
@@ -25,22 +31,45 @@
           <TabStripItem Content="Sound Library" FontSize="14" Padding="10,8"/>
           <TabStripItem Content="Config Editor" FontSize="14" Padding="10,8"/>
         </TabStrip>
-        <Button Grid.Column="4" Click="Import" IsEnabled="{Binding !Exporting}" IsVisible="{Binding #LibraryPage.IsVisible}">
+        <Button Grid.Column="4" x:Name="ImportButton" Click="Import" IsEnabled="{Binding !Exporting}" IsVisible="{Binding #LibraryPage.IsVisible}">
           <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="M11 3H13V11H21V13H13V21H11V13H3V11H11Z" Width="13" Height="13"/><TextBlock Text="Import audio"/></StackPanel>
         </Button>
         <Border Grid.Column="5" Margin="10,0,14,0" ToolTip.Tip="{Binding ExportHint}" IsVisible="{Binding #LibraryPage.IsVisible}">
-          <Button Classes="primary" Click="Export" IsEnabled="{Binding CanExport}">
+          <Button x:Name="ExportButton" Classes="primary" Click="Export" IsEnabled="{Binding CanExport}">
             <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="M11 16V6L7 10L5 8L12 1L19 8L17 10L13 6V16Z M3 14H5V20H19V14H21V22H3Z"/><TextBlock Text="Export mod"/></StackPanel>
           </Button>
         </Border>
-        <Button Grid.Column="6" Click="Settings" Classes="flat" ToolTip.Tip="Game settings" IsEnabled="{Binding !Exporting}" AutomationProperties.Name="Game settings">
+        <Button Grid.Column="6" x:Name="SettingsButton" Click="Settings" Classes="flat" ToolTip.Tip="Game settings" IsEnabled="{Binding !Exporting}" AutomationProperties.Name="Game settings">
           <PathIcon Data="{StaticResource SettingsIcon}" Width="20" Height="20"/>
         </Button>
       </Grid>
     </Border>
 
-    <ContentControl Grid.Row="1" x:Name="ConfigPage" IsVisible="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-    <Grid Grid.Row="1" x:Name="LibraryPage" ColumnDefinitions="298,*">
+    <Border Grid.Row="1" x:Name="GuideBar" x:DataType="d:Tutorial" IsVisible="{Binding Active}"
+            Background="#241F35" BorderBrush="#483964" BorderThickness="0,0,0,1" Padding="22,12">
+      <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,232,*,Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+        <StackPanel VerticalAlignment="Center" Spacing="2">
+          <TextBlock Text="TUTORIAL" Classes="label" Foreground="{StaticResource Accent}"/>
+          <TextBlock Text="{Binding Progress}" FontWeight="SemiBold" FontSize="13"/>
+        </StackPanel>
+        <ComboBox Grid.Column="1" ItemsSource="{Binding Lessons}" SelectedIndex="{Binding Index, Mode=TwoWay}"
+                  HorizontalAlignment="Stretch" AutomationProperties.Name="Jump to tutorial topic">
+          <ComboBox.ItemTemplate><DataTemplate x:DataType="d:Lesson">
+            <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
+          </DataTemplate></ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBlock Grid.Column="2" Text="{Binding Feedback}" Foreground="#8FE3DB" FontSize="12"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Feedback}"/>
+        <Button Grid.Column="3" Content="{Binding ActionText}" Click="TutorialAction" IsEnabled="{Binding CanAct}" Classes="active"/>
+        <Button Grid.Column="4" Content="Back" Command="{Binding Back}" IsEnabled="{Binding CanGoBack}"/>
+        <Button Grid.Column="5" x:Name="GuideNext" Content="{Binding NextText}" Command="{Binding Next}" Classes="primary" MinWidth="72"/>
+        <Button Grid.Column="6" Content="End tutorial" Classes="flat" Command="{Binding End}"/>
+        <TextBlock Grid.Row="1" Grid.ColumnSpan="7" Text="{Binding Current.Instructions}" TextWrapping="Wrap"
+                   Foreground="#E2DEEF" FontSize="13" LineHeight="19" AutomationProperties.LiveSetting="Polite"/>
+      </Grid>
+    </Border>
+    <ContentControl Grid.Row="2" x:Name="ConfigPage" IsVisible="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+    <Grid Grid.Row="2" x:Name="LibraryPage" ColumnDefinitions="298,*">
       <Border Background="#16171F" BorderThickness="0,0,1,0" BorderBrush="{StaticResource Line}">
         <Grid RowDefinitions="Auto,Auto,*,Auto">
           <Grid ColumnDefinitions="*,Auto" Margin="22,23,21,15">
@@ -48,7 +77,7 @@
             <Border Grid.Column="1" CornerRadius="6" Padding="8,3" Background="#292A36"><TextBlock Text="{Binding Count}" FontSize="12" Foreground="#C6C6D5"/></Border>
           </Grid>
           <StackPanel Grid.Row="1" Margin="17,0,17,14" Spacing="8">
-          <TextBox Watermark="Title, category or ID" Text="{Binding Query, Mode=TwoWay}" Height="38">
+          <TextBox x:Name="SoundSearch" Watermark="Title, category or ID" Text="{Binding Query, Mode=TwoWay}" Height="38">
             <TextBox.InnerLeftContent><PathIcon Width="15" Height="15" Margin="12,0,0,0" Foreground="#9192A5" Data="M10 2A8 8 0 1 0 15 16L21 22L22.5 20.5L16.5 14.5A8 8 0 0 0 10 2 M10 4A6 6 0 1 1 9.99 4Z"/></TextBox.InnerLeftContent>
           </TextBox>
           <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Filter by category">
@@ -104,10 +133,10 @@
             <Grid RowDefinitions="Auto,Auto" RowSpacing="6">
               <StackPanel Spacing="6">
                 <Button Click="OpenMod" Content="Open mod" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
-                <Button Classes="active" Click="Reconcile" Content="Music Reconciler" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
+                <Button x:Name="ReconcileButton" Classes="active" Click="Reconcile" Content="Mod Reconciler" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
               </StackPanel>
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
-              <Button Classes="flat" Click="AddGame" IsEnabled="{Binding !Exporting}"><StackPanel Orientation="Horizontal" Spacing="11"><PathIcon Data="{StaticResource Folder}"/><TextBlock Text="Add game"/></StackPanel></Button>
+              <Button x:Name="AddGameButton" Classes="flat" Click="AddGame" IsEnabled="{Binding !Exporting}"><StackPanel Orientation="Horizontal" Spacing="11"><PathIcon Data="{StaticResource Folder}"/><TextBlock Text="Add game"/></StackPanel></Button>
               <Button Grid.Column="1" Click="Refresh" Classes="flat" ToolTip.Tip="Rescan game audio" AutomationProperties.Name="Rescan game audio" IsEnabled="{Binding !IsWorking}">
                 <PathIcon Data="M21 3V10H14L17 7A7 7 0 1 0 19 14H21A9 9 0 1 1 18.5 5.5Z"/>
               </Button>
@@ -178,7 +207,7 @@
                 <Button Grid.Column="1" IsVisible="{Binding CanOpenSet}" Click="OpenSet" Classes="flat active" Margin="14,0" Content="Set editor"/>
                 <Button Grid.Column="1" IsVisible="{Binding InSet}" Click="CloseSet" Classes="flat" Margin="14,0" Content="Exit set"/>
                 <ComboBox Grid.Column="2" x:Name="Regions" Width="137" ToolTip.Tip="Select a region to preview" IsEnabled="{Binding HasAudio}"/>
-                <Button Grid.Column="3" Classes="flat" Click="NewRegion" Margin="9,0,0,0" Foreground="{StaticResource Accent}" Content="+  Add loop" IsEnabled="{Binding HasAudio}"/>
+                <Button Grid.Column="3" x:Name="AddLoop" Classes="flat" Click="NewRegion" Margin="9,0,0,0" Foreground="{StaticResource Accent}" Content="+  Add loop" IsEnabled="{Binding HasAudio}"/>
               </Grid>
               <Grid IsVisible="{Binding ShowRepeatChoice}" ColumnDefinitions="*,Auto">
                 <TextBlock Text="{Binding RepeatCaption}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" Margin="0,0,12,0" FontSize="13" Foreground="#C5C6D7"/>
@@ -190,7 +219,7 @@
                 <StackPanel Grid.Column="2" Spacing="7"><TextBlock Classes="label" Text="REPEAT"/>
                   <ComboBox x:Name="Modes" HorizontalAlignment="Stretch" AutomationProperties.Name="Repeat mode"><ComboBoxItem>Off</ComboBoxItem><ComboBoxItem>Continuous</ComboBoxItem><ComboBoxItem>Repeat once</ComboBoxItem></ComboBox>
                 </StackPanel>
-                <Button Grid.Column="3" Click="Audition" VerticalAlignment="Bottom" Content="Play from A" Height="36"/>
+                <Button Grid.Column="3" x:Name="PlayFromA" Click="Audition" VerticalAlignment="Bottom" Content="Play from A" Height="36"/>
                 <Button Grid.Column="4" Classes="flat" Click="DeleteRegion" VerticalAlignment="Bottom" IsVisible="{Binding IsCustom}" ToolTip.Tip="Remove this preview loop" AutomationProperties.Name="Remove loop"><PathIcon Data="M3 4H9V2H15V4H21V6H3Z M5 8H19L18 22H6Z M9 10V19H11V10Z M13 10V19H15V10Z"/></Button>
               </Grid>
               <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8" IsEnabled="{Binding HasAudio}">
@@ -205,7 +234,7 @@
               <StackPanel Spacing="5" IsEnabled="{Binding HasAudio}">
                 <Grid ColumnDefinitions="Auto,*,Auto,*" ColumnSpacing="10">
                   <TextBlock Text="Fade in (ms)" Classes="hint" VerticalAlignment="Center"/>
-                  <NumericUpDown Grid.Column="1" Minimum="0" Maximum="60000" Increment="100" FormatString="0.###"
+                  <NumericUpDown Grid.Column="1" x:Name="FadeIn" Minimum="0" Maximum="60000" Increment="100" FormatString="0.###"
                                  Value="{Binding FadeInMs, Mode=TwoWay}" AutomationProperties.Name="Fade in milliseconds"/>
                   <TextBlock Grid.Column="2" Text="Fade out (ms)" Classes="hint" VerticalAlignment="Center"/>
                   <NumericUpDown Grid.Column="3" Minimum="0" Maximum="60000" Increment="100" FormatString="0.###"
@@ -221,13 +250,21 @@
         </Grid>
       </ScrollViewer>
     </Grid>
-    <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Background="#191A23" Padding="21,0">
-      <Grid ColumnDefinitions="Auto,*,Auto">
+    <Border Grid.Row="3" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Background="#191A23" Padding="21,0">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto">
         <Ellipse Width="7" Height="7" Fill="#6AE1CB" Margin="0,0,11,0"/>
         <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Status}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}"/>
         <Button Grid.Column="2" Classes="flat" Content="Cancel" IsVisible="{Binding IsWorking}" Click="Cancel" Padding="10,4"/>
+        <Button Grid.Column="3" Content="Help" Classes="flat" Padding="12,5" Margin="10,0,0,0">
+          <Button.Flyout>
+            <MenuFlyout Placement="TopEdgeAlignedRight">
+              <MenuItem Header="Interactive tutorial" Click="StartTutorial"/>
+              <MenuItem Header="Mod Reconciler tutorial" Click="StartReconcilerTutorial"/>
+            </MenuFlyout>
+          </Button.Flyout>
+        </Button>
       </Grid>
     </Border>
-    <ProgressBar Grid.Row="2" VerticalAlignment="Top" Height="2" IsIndeterminate="True" IsVisible="{Binding IsWorking}"/>
+    <ProgressBar Grid.Row="3" VerticalAlignment="Top" Height="2" IsIndeterminate="True" IsVisible="{Binding IsWorking}"/>
   </Grid>
 </Window>

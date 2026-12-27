@@ -6,14 +6,27 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- An explicit publish target takes precedence over the development host. -->
+    <LinuxDesktop Condition="$(RuntimeIdentifier.StartsWith('linux-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">true</LinuxDesktop>
+    <DefineConstants Condition="'$(LinuxDesktop)' == 'true'">$(DefineConstants);LINUX_DESKTOP</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Reprise.Desktop.Tests" />
+    <Compile Remove="PulseAudioOutput.cs" Condition="'$(LinuxDesktop)' != 'true'" />
     <AvaloniaResource Include="Assets/Reprise.png" />
     <None Include="../../Config/Omega Strikers/OmegaStrikers.json" Link="Config/Omega Strikers/OmegaStrikers.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../Reprise.Core/Reprise.Core.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.24" />
-    <PackageReference Include="NAudio.WinMM" Version="2.4.0" />
+    <PackageReference Include="NAudio.WinMM" Version="2.4.0" Condition="'$(LinuxDesktop)' != 'true'" />
   </ItemGroup>
+  <Target Name="CheckPlatformLibraries" AfterTargets="PrepareForBundle" Condition="'$(PublishSingleFile)' == 'true'">
+    <Error Condition="'$(LinuxDesktop)' == 'true' and
+                      ('%(FilesToBundle.Filename)' == 'NAudio.WinMM' or '%(FilesToBundle.Extension)' == '.exe' or
+                      ('%(FilesToBundle.AssetType)' == 'native' and '%(FilesToBundle.Extension)' == '.dll'))"
+           Text="Windows dependency in Linux bundle: %(FilesToBundle.Identity)" />
+    <Error Condition="$(RuntimeIdentifier.StartsWith('win-')) and '%(FilesToBundle.Extension)' == '.so'"
+           Text="Linux dependency in Windows bundle: %(FilesToBundle.Identity)" />
+  </Target>
 </Project>

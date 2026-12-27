@@ -27,7 +27,7 @@ public sealed class GameDialog : Window
         page.Children.Add(scroller);
         var picker = new ComboBox { PlaceholderText = "Choose a game profile", HorizontalAlignment = HorizontalAlignment.Stretch };
         fields.Children.Add(picker);
-        var name = Field("Game name", game?.Name, "Omega Strikers");
+        var name = Field("Game name", game?.Name, "Enter the name of your game");
         var assets = Field("Extracted game audio", game?.Assets, "Folder containing banks and media", "folder",
             () => AppFolders.Extracted(Value(name)));
         var profile = Field("Title and loop profile   ·   Optional", game?.Profile, "JSON profile, or leave blank for WEM IDs", "json",
@@ -52,10 +52,12 @@ public sealed class GameDialog : Window
         fields.Children.Add(buttons);
         var note = new TextBlock { Classes = { "hint" }, TextWrapping = TextWrapping.Wrap };
         fields.Children.Add(note);
-        var ffmpeg = Field("FFmpeg", game?.Ffmpeg, "For replacement preview and conversion", "exe",
+        string decoderKind = OperatingSystem.IsLinux() ? "executable" : "exe";
+        var ffmpeg = Field("FFmpeg", game?.Ffmpeg, "For replacement preview and conversion", decoderKind,
             () => AppFolders.FirstFolder(Path.Combine(AppFolders.Root, "Tools", "FFmpeg", "bin"), Path.Combine(AppFolders.Root, "Tools")));
-        var vgm = Field("vgmstream-cli", game?.Vgmstream, "For original Vorbis WEM playback", "exe",
+        var vgm = Field("vgmstream-cli", game?.Vgmstream, "For original Vorbis WEM playback", decoderKind,
             () => AppFolders.FirstFolder(Path.Combine(AppFolders.Root, "Tools", "vgmstream"), Path.Combine(AppFolders.Root, "Tools")));
+        int firstEncoderField = fields.Children.Count;
         fields.Children.Add(new TextBlock { Text = "WEM encoder", FontSize = 13 });
         var encoder = new ComboBox
         {
@@ -64,19 +66,22 @@ public sealed class GameDialog : Window
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         fields.Children.Add(encoder);
-        var encoderHint = new TextBlock { Classes = { "hint" }, TextWrapping = TextWrapping.Wrap };
+        var encoderHint = new TextBlock { Classes = { "hint" }, TextWrapping = TextWrapping.Wrap,
+            IsVisible = OperatingSystem.IsWindows() };
         fields.Children.Add(encoderHint);
         var wav2wem = Field("wav2wem", game?.Wav2Wem, "Browse to wav2wem.exe", "exe",
             () => AppFolders.FirstFolder(Path.Combine(AppFolders.Root, "Tools", "wav2wem"), Path.Combine(AppFolders.Root, "Tools")));
         var console = Field("WwiseConsole (advanced)", game?.Console, "Optional Wwise Authoring installation", "exe",
             () => AppFolders.FirstFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Audiokinetic")));
+        if (!OperatingSystem.IsWindows())
+            foreach (var field in fields.Children.Skip(firstEncoderField)) field.IsVisible = false;
         WemEncoder? Choice() => encoder.SelectedIndex switch { 1 => WemEncoder.Wav2Wem, 2 => WemEncoder.WwiseConsole, _ => null };
         void RefreshEncoder()
         {
             var selected = Choice() ?? SetupDiscovery.DefaultEncoder(Value(wav2wem), Value(console));
             bool authoring = selected == WemEncoder.WwiseConsole;
-            installWem.IsVisible = !File.Exists(Value(wav2wem));
-            launcher.IsVisible = authoring && !File.Exists(Value(console));
+            installWem.IsVisible = OperatingSystem.IsWindows() && !File.Exists(Value(wav2wem));
+            launcher.IsVisible = OperatingSystem.IsWindows() && authoring && !File.Exists(Value(console));
             encoderHint.Text = authoring ? "Export uses WwiseConsole from Wwise Authoring."
                 : File.Exists(Value(wav2wem)) ? "Export uses wav2wem. In-game compatibility is experimental."
                 : "Choose Install wav2wem, browse to wav2wem.exe or select Wwise Authoring.";
@@ -129,17 +134,22 @@ public sealed class GameDialog : Window
             void Fill(TextBox box, string? path, Func<GameSettings, string> previous)
             {
                 if (Value(box).Length == 0)
-                    box.Text = (saved ?? []).Select(previous).FirstOrDefault(File.Exists) ?? path;
+                    box.Text = (saved ?? []).Select(previous).FirstOrDefault(DependencySetup.IsDecoderExecutable) ?? path;
             }
             Fill(ffmpeg, found.Ffmpeg, g => g.Ffmpeg);
             Fill(vgm, found.Vgmstream, g => g.Vgmstream);
+            installFf.IsVisible = !DependencySetup.IsDecoderExecutable(Value(ffmpeg));
+            installVg.IsVisible = !DependencySetup.IsDecoderExecutable(Value(vgm));
+            if (OperatingSystem.IsLinux())
+            {
+                note.Text = "Install missing decoders or browse to trusted executables. Encoder-based export is unavailable on Linux.";
+                return;
+            }
             if (!File.Exists(Value(wav2wem)))
                 wav2wem.Text = (saved ?? []).Select(g => g.Wav2Wem).FirstOrDefault(File.Exists) ?? found.Wav2Wem;
             if (!File.Exists(Value(console)))
                 console.Text = (saved ?? []).Select(g => g.Console).FirstOrDefault(SetupDiscovery.IsAuthoringInstall)
                     ?? (SetupDiscovery.IsAuthoringInstall(found.Console) ? found.Console : "");
-            installFf.IsVisible = !File.Exists(Value(ffmpeg));
-            installVg.IsVisible = !File.Exists(Value(vgm));
             RefreshEncoder();
             note.Text = "Review detected paths before saving. Browse to override them.";
         }
@@ -191,8 +201,50 @@ public sealed class GameDialog : Window
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { no, yes } } } };
             return await confirm.ShowDialog<bool>(this);
         }
+        async Task Download(TextBox box, string label, Func<IProgress<int>, CancellationToken, Task<string>> install)
+        {
+            using var source = new CancellationTokenSource();
+            download = source;
+            cancel.Content = "Cancel download";
+            cancel.IsEnabled = true;
+            fields.IsEnabled = false;
+            note.Text = $"Downloading and verifying {label}…";
+            var progress = new Progress<int>(percent =>
+            {
+                if (download == source)
+                    note.Text = percent == 100 ? $"Verifying and extracting {label}…" : $"Downloading {label}… {percent}%";
+            });
+            try
+            {
+                box.Text = await Task.Run(() => install(progress, source.Token));
+                download = null;
+                if (OperatingSystem.IsWindows()) RefreshEncoder();
+                else await Detect();
+                note.Text = $"{label} installed and verified. Choose Save and scan to keep the path.";
+            }
+            catch (OperationCanceledException) when (source.IsCancellationRequested)
+            {
+                note.Text = "Download cancelled. No tool was installed.";
+            }
+            finally
+            {
+                download = null;
+                fields.IsEnabled = true;
+                cancel.Content = "Cancel";
+            }
+        }
         async Task Install(bool isFfmpeg)
         {
+            if (OperatingSystem.IsLinux())
+            {
+                var tool = isFfmpeg ? LinuxDecoderInstaller.Ffmpeg : LinuxDecoderInstaller.Vgmstream;
+                if (!await ConfirmInstall($"Download {tool.Name} {tool.Version} ({tool.DownloadBytes / 1048576d:F1} MiB) " +
+                    $"from github.com/{tool.Repository}? Reprise checks SHA-256 before saving {tool.RelativePath} " +
+                    "beside the app. Existing files are preserved.")) return;
+                await Download(isFfmpeg ? ffmpeg : vgm, tool.Name,
+                    (progress, token) => tool.InstallAsync(AppFolders.Root, progress, token));
+                return;
+            }
             string id = isFfmpeg ? "Gyan.FFmpeg" : "vgmstream.vgmstream";
             if (!await ConfirmInstall($"Install {id} for this user through Windows Package Manager? Existing installations will not be upgraded.")) return;
             note.Text = $"Installing {id} through WinGet…";
@@ -207,28 +259,7 @@ public sealed class GameDialog : Window
         {
             if (!await ConfirmInstall($"Download wav2wem {Wav2WemInstaller.Version} (4.8 MiB, GPLv2) from github.com/pas2k/wav2wem? " +
                 "Reprise checks the SHA-256 before saving Tools/wav2wem/wav2wem.exe. Existing files are preserved.")) return;
-            using var source = new CancellationTokenSource();
-            download = source;
-            cancel.Content = "Cancel download";
-            cancel.IsEnabled = true;
-            fields.IsEnabled = false;
-            note.Text = "Downloading and verifying wav2wem…";
-            try
-            {
-                wav2wem.Text = await Task.Run(() => Wav2WemInstaller.InstallAsync(AppFolders.Root, source.Token));
-                RefreshEncoder();
-                note.Text = "wav2wem installed and verified. Choose Save and scan to keep the path.";
-            }
-            catch (OperationCanceledException) when (source.IsCancellationRequested)
-            {
-                note.Text = "Download cancelled. No encoder was installed.";
-            }
-            finally
-            {
-                download = null;
-                fields.IsEnabled = true;
-                cancel.Content = "Cancel";
-            }
+            await Download(wav2wem, "wav2wem", (_, token) => Wav2WemInstaller.InstallAsync(AppFolders.Root, token));
         });
         launcher.Click += async (_, _) => await RunSetup(() =>
         {
@@ -251,9 +282,13 @@ public sealed class GameDialog : Window
                     GameFolders.Output(AppFolders.Root, result.Output, result.Name);
                     if (result.Output.Length > 0 && !Directory.Exists(result.Output))
                         throw new InvalidDataException("Choose an existing output folder.");
-                    foreach (string tool in new[] { result.Ffmpeg, result.Vgmstream, result.PathFor(result.SelectedEncoder) })
-                        if (tool.Length != 0 && (!File.Exists(tool) || !tool.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
-                            throw new InvalidDataException("Choose existing executables or leave optional tools blank.");
+                    foreach (string tool in new[] { result.Ffmpeg, result.Vgmstream })
+                        if (tool.Length != 0 && !DependencySetup.IsDecoderExecutable(tool))
+                            throw new InvalidDataException("Choose executable FFmpeg and vgmstream files or leave them blank.");
+                    string encoderPath = result.PathFor(result.SelectedEncoder);
+                    if (OperatingSystem.IsWindows() && encoderPath.Length != 0 &&
+                        (!File.Exists(encoderPath) || !encoderPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidDataException("Choose an existing encoder executable or leave it blank.");
                     result.ReadProfile();
                 });
                 Close(result);
@@ -294,7 +329,7 @@ public sealed class GameDialog : Window
                     IStorageItem? selected = kind == "folder"
                         ? (await StorageProvider.OpenFolderPickerAsync(new() { Title = label, SuggestedStartLocation = start })).FirstOrDefault()
                         : (await StorageProvider.OpenFilePickerAsync(new() { Title = label, SuggestedStartLocation = start,
-                            FileTypeFilter = [new(kind) { Patterns = ["*." + kind] }] })).FirstOrDefault();
+                            FileTypeFilter = kind == "executable" ? null : [new(kind) { Patterns = ["*." + kind] }] })).FirstOrDefault();
                     if (selected?.TryGetLocalPath() is string path) box.Text = path;
                 }
                 catch (Exception ex) { error.Text = ex.Message; }

@@ -1,0 +1,6 @@
+Build Locally: dotnet build src/Reprise.Desktop -c Release -r win-x64 --self-contained true
+Build Solution: dotnet build Reprise.slnx
+Run Tests: dotnet test Reprise.slnx
+Package Both Releases (PowerShell 7.3+): .\tools\Package-Release.ps1
+Package Windows Only: .\tools\Package-Windows.ps1
+Package Linux Only (PowerShell 7.3+): .\tools\Package-Release.ps1 -Target Linux

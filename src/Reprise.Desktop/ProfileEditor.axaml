@@ -28,13 +28,13 @@
           <TextBox Text="{Binding Source, Mode=TwoWay}" Watermark="Optional public credit" AutomationProperties.Name="Source or credit"/>
         </StackPanel>
       </Grid>
-      <TabControl Grid.Row="1">
+      <TabControl Grid.Row="1" x:Name="ProfileTabs">
         <TabItem Header="Track titles">
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,8,0,0">
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
               <TextBox x:Name="TitleSearch" TextChanged="FilterTitles" Watermark="Search titles, categories or WEM IDs" AutomationProperties.Name="Search titles, categories or WEM IDs"/>
               <Button Grid.Column="1" x:Name="ImportTracks" Click="AddLibrary" Content="Add missing library tracks"/>
-              <Button Grid.Column="2" Click="AddTitle" Content="+ Add title"/>
+              <Button Grid.Column="2" x:Name="AddTitleButton" Click="AddTitle" Content="+ Add title"/>
             </Grid>
             <Grid Grid.Row="1" ColumnDefinitions="128,*,225" ColumnSpacing="8">
               <TextBlock Classes="label" Text="WEM ID"/><TextBlock Grid.Column="1" Classes="label" Text="DISPLAY TITLE"/><TextBlock Grid.Column="2" Classes="label" Text="CATEGORY"/>
@@ -44,7 +44,7 @@
                 <Grid ColumnDefinitions="128,*,135,Auto" ColumnSpacing="8">
                   <TextBox Text="{Binding Id, Mode=TwoWay}" Watermark="WEM ID" AutomationProperties.Name="WEM ID"/>
                   <TextBox Grid.Column="1" Text="{Binding Title, Mode=TwoWay}" Watermark="Track title" AutomationProperties.Name="Track title"/>
-                  <TextBox Grid.Column="2" Text="{Binding Category, Mode=TwoWay}" AcceptsReturn="True" ToolTip.Tip="Enter one category per line" Watermark="No Category" AutomationProperties.Name="Category"/>
+                  <TextBox Grid.Column="2" Classes="category" Text="{Binding Category, Mode=TwoWay}" AcceptsReturn="True" ToolTip.Tip="Enter one category per line" Watermark="No Category" AutomationProperties.Name="Category"/>
                   <Button Grid.Column="3" Classes="flat" Content="Remove" Click="RemoveRow"/>
                 </Grid>
               </DataTemplate></ListBox.ItemTemplate>
@@ -55,7 +55,7 @@
           <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="9" Margin="0,8,0,0">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
               <TextBox x:Name="HashBox" Text="{Binding BankHash, Mode=TwoWay}" Watermark="Original bank SHA-256" AutomationProperties.Name="Original bank SHA-256"/>
-              <Button Grid.Column="1" Content="Read from bank" Click="HashBank"/>
+              <Button Grid.Column="1" x:Name="ReadBank" Content="Read from bank" Click="HashBank"/>
             </Grid>
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
               <TextBlock Classes="hint" TextWrapping="Wrap" Text="Pairs are optional. Use each ID once. Reprise checks the bank and playlist on scan."/>
@@ -85,7 +85,7 @@
              AutomationProperties.Name="Profile JSON"/>
     <TextBlock Grid.Row="2" x:Name="Notice" TextWrapping="Wrap" FontSize="13"/>
     <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
-      <Button Content="Validate" Click="ValidateProfile"/>
+      <Button x:Name="ValidateButton" Content="Validate" Click="ValidateProfile"/>
       <Button Grid.Column="1" Content="Copy JSON" Click="CopyJson"/>
       <Button Grid.Column="3" Content="Close" Classes="flat" Click="CloseEditor"/>
       <Button Grid.Column="4" Content="Save a copy" Classes="primary" Click="SaveCopy"/>

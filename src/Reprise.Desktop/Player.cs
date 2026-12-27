@@ -1,8 +1,13 @@
-using NAudio.Wave;
 using Reprise.Core;
+#if !LINUX_DESKTOP
+using NAudio.Wave;
+#endif
 
 namespace Reprise.Desktop;
 
+#if LINUX_DESKTOP
+internal sealed class Player(PreviewAudio audio) : BufferedPlayer(audio, () => new PulseAudioOutput(audio));
+#else
 internal sealed class Player(PreviewAudio audio) : IWaveProvider, IDisposable
 {
     private WaveOutEvent? device;
@@ -50,3 +55,4 @@ internal sealed class Player(PreviewAudio audio) : IWaveProvider, IDisposable
     public void Pause() => device?.Pause();
     public void Dispose() => device?.Dispose();
 }
+#endif

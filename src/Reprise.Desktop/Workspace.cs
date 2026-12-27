@@ -115,14 +115,15 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         $"{(InSet && !Replacement ? "Original intro + theme" : Path.GetFileName(ActivePath))}   ·   {Audio.Rate / 1000d:0.###} kHz   ·   {(Audio.Channels == 2 ? "Stereo" : "Mono")}";
     public string? ActivePath => Replacement ? Current.Replacement : track?.AudioPath;
     public string Status { get => status; set { status = value; Changed(nameof(Status), nameof(AudioMessage)); } }
-    public string OriginalBank
+    public string OriginalBank => SupportedBank ??
+        throw new InvalidOperationException("Select a game folder with one supported original Omega Strikers mus.bnk.");
+    internal string? SupportedBank
     {
         get
         {
             var banks = tracks.Where(t => t.CanPackage && t.BankPath != null).Select(t => t.BankPath!)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            return banks.Length == 1 ? banks[0] :
-                throw new InvalidOperationException("Select a game folder with one supported original Omega Strikers mus.bnk.");
+            return banks.Length == 1 ? banks[0] : null;
         }
     }
 
@@ -205,11 +206,15 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         "Import a replacement or edit a song in the game library.";
     private LoopRegion Default { get; set; } = new("Full track", 0, 0, RepeatMode.Off);
 
+    public bool IsFirstLaunch { get; private set; }
+
     public void Initialize()
     {
         try
         {
             var saved = Preferences.Read();
+            IsFirstLaunch = saved == null;
+            if (saved == null) return;
             foreach (var game in saved.Games)
                 Games.Add(game);
             if ((Games.FirstOrDefault(g => g.Name == saved.LastGame) ?? Games.FirstOrDefault()) is { } initial)
@@ -368,8 +373,12 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
             double? duration = track?.IntroMs;
             var clip = await Task.Run(async () =>
             {
+                string ffmpeg = settings?.Ffmpeg ?? "";
+                if (settings == null && OperatingSystem.IsLinux() &&
+                    Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".ogg")
+                    ffmpeg = await LinuxDecoderInstaller.Ffmpeg.VerifiedPathAsync(AppFolders.Root, op.Token) ?? "";
                 Task<PreviewAudio> Decode(string file) => PreviewAudio.LoadAsync(file,
-                    settings?.Ffmpeg ?? "", settings?.Vgmstream ?? "", op.Token);
+                    ffmpeg, settings?.Vgmstream ?? "", op.Token);
                 if (join && opening == null)
                     throw new InvalidDataException(intro?.Issue ?? $"Missing original intro: {track?.IntroId}.wem. Add it under {settings?.Assets} and rescan game audio.");
                 var audio = await Decode(path);
@@ -380,6 +389,13 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
                 return;
             Audio = clip;
             player = new Player(clip);
+#if LINUX_DESKTOP
+            player.Stopped += error =>
+            {
+                if (error != null) Status = $"Audio device unavailable. {error}";
+                Tick();
+            };
+#endif
             player.Cursor.SetFades(Current.Fades);
             Custom.Rate = clip.Rate;
             Custom.Frames = clip.Frames;

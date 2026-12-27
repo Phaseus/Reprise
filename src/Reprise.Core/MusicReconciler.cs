@@ -32,7 +32,7 @@ public sealed class MusicReconciler : IDisposable
     {
         string[] packages = paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).Take(65).ToArray();
         if (packages.Length < (importing ? 1 : 2) || packages.Length > 64 || packages.Any(p => !p.EndsWith(".pak", StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("Select 2–64 distinct music Pak files.");
+            throw new InvalidDataException("Select 2–64 distinct audio Pak files.");
         await using var original = File.OpenRead(bank);
         if (Convert.ToHexString(await SHA256.HashDataAsync(original, token)) != hash)
             throw new InvalidDataException("Choose the supported original Omega Strikers mus.bnk.");

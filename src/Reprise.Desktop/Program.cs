@@ -2,7 +2,11 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 
+#if LINUX_DESKTOP
+[assembly: System.Runtime.Versioning.SupportedOSPlatform("linux")]
+#else
 [assembly: System.Runtime.Versioning.SupportedOSPlatform("windows")]
+#endif
 
 namespace Reprise.Desktop;
 

@@ -17,10 +17,33 @@ You may need a Mappings.usmap file in order to decrypt the Omega Strikers pak fi
 ## Windows x64 release
 
 Extract `Reprise-win-x64.zip` into a writable folder and run `Reprise.exe`.
-In **Add game**, select the Omega Strikers community preset and choose your
-extracted audio directory. The ZIP includes the .NET runtime, the preset
+Start the optional tutorial or skip it and use **Help → Interactive tutorial**
+later. In **Add game**, choose a matching profile or leave **Generic**
+selected and choose your extracted audio directory. The ZIP includes the
+.NET runtime, the Omega Strikers preset
 under `Config/Omega Strikers` and an empty `Output` folder. Game data and
 external audio tools are separate.
+
+## Experimental Linux x64 release
+
+Extract `Reprise-linux-x64.tar.gz` into a writable folder on a Linux
+filesystem and launch `./Reprise`. The archive includes .NET, the same
+profile and an empty `Output` folder. It targets glibc-based Linux x64
+with a graphical desktop. Avalonia uses system X11 libraries. On Ubuntu
+22.04 under WSLg, the welcome window opened with `libice6` and `libsm6`
+supplied separately. A minimal WSL installation may lack these libraries.
+
+Audio preview uses the system PulseAudio client (`libpulse0` on Ubuntu)
+and a PulseAudio-compatible server. Drop a PCM16 WAV into the editor to
+try playback, seeking and looping without a game or decoder.
+
+In **Add game** or **Game settings**, choose **Install FFmpeg** for MP3
+and Ogg Vorbis or **Install vgmstream** for Wwise Vorbis WEMs. Confirm
+each download and choose **Save and scan**. The installers write to
+`Tools` beside Reprise without administrator access. You can also use
+existing Linux executables. See [Linux audio setup](docs/desktop.md#linux-audio-preview)
+for requirements and troubleshooting. Encoder-based export remains
+unsupported on Linux.
 
 ## Build and test
 
@@ -43,7 +66,8 @@ $env:DOTNET_ROOT = (Resolve-Path .\.dotnet).Path
 $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
 ```
 
-Core and CLI use only .NET libraries. Desktop uses Avalonia and NAudio.
+Core and CLI use only .NET libraries. Desktop uses Avalonia with NAudio
+WinMM on Windows and the system PulseAudio client on Linux.
 Phase 9 conversion uses FFmpeg plus either [wav2wem](https://github.com/pas2k/wav2wem)
 (experimental) or an existing Wwise Authoring installation. WEM playback
 can require vgmstream-cli. Builds and synthetic tests need no game assets
@@ -58,8 +82,8 @@ file. See [creating and sharing profiles](docs/game-specific-settings.md#creatin
 
 Select **Add game**, choose a bundled [game profile](docs/game-specific-settings.md)
 or use Generic, then enter the extracted audio folder. Setup detects local
-audio tools and offers optional WinGet installs for FFmpeg and vgmstream.
-For export without Wwise, choose **Install wav2wem** in **Game settings**
+audio tools and offers WinGet installs on Windows or portable decoder
+downloads on Linux. For Windows export without Wwise, choose **Install wav2wem** in **Game settings**
 when the encoder is missing. Confirm the GitHub download, then choose
 **Save and scan**. You can also browse to your own trusted copy.
 Automatic selection prefers wav2wem. See the
@@ -79,20 +103,33 @@ when exporting to `Output/<game>`. These folders live in the solution root
 during development and beside the executable in standalone copies. See the
 [desktop guide](docs/desktop.md) for tool paths, output and limitations.
 
-Use **Music Reconciler** in the library to combine compatible Omega
-Strikers Pak v3 music mods and choose which replacement to keep for
-each conflicting WEM. See [compatibility and usage](docs/desktop.md#music-reconciler).
+Use **Mod Reconciler** in the library to combine compatible Omega
+Strikers Pak v3 audio mods and choose which replacement to keep for
+each conflicting WEM. See [compatibility and usage](docs/desktop.md#mod-reconciler).
 
-To package the Windows release, supply the local community catalog at
+## Package desktop releases
+
+Use PowerShell 7.3 or later for Linux packaging. You can build both
+archives on Windows without WSL. The first publish may need NuGet access
+for the target runtime packs. Supply the local community catalog at
 `Config/Omega Strikers/OmegaStrikers.Community.json` or pass its path with
-`-Profile`. From the repository root, run
+`-Profile`. For a packaging test, you can use the smaller checked-in
+`Config/Omega Strikers/OmegaStrikers.json`. From the repository root, run
 
 ```powershell
-./tools/Package-Windows.ps1
+./tools/Package-Release.ps1
 ```
 
-The script verifies the extracted files and produces `artifacts/Reprise-win-x64.zip`.
-Move any previous ZIP before rebuilding.
+The script verifies the archive contents and prints SHA-256 hashes for
+`artifacts/Reprise-win-x64.zip` and `artifacts/Reprise-linux-x64.tar.gz`.
+Move existing archives before rebuilding. To build just one, use
+`-Target Windows` or `-Target Linux`. The original `./tools/Package-Windows.ps1`
+command still builds only the Windows ZIP.
+
+Each target gets its own .NET runtime and native graphics libraries.
+Avalonia.Desktop supplies shared managed platform assemblies for both
+builds. Only Windows includes NAudio WinMM. Neither package includes
+external audio tools, local settings or mods.
 Clean-machine testing and release licensing review are pending.
 
 ## Inspect a file or directory
@@ -257,7 +294,7 @@ testing. See the [format notes](docs/soundbank-inspection.md).
 
 - `src/Reprise.Core` handles inspection, simulation, conversion, bank writing and packaging.
 - `src/Reprise.Cli` formats text and JSON reports.
-- `src/Reprise.Desktop` contains the Avalonia interface, view model and Windows audio output.
+- `src/Reprise.Desktop` contains the Avalonia interface, view model and platform audio outputs.
 - `tests/Reprise.Core.Tests` contains xUnit tests and synthetic fixtures.
 
 Keep proprietary assets, generated inventories and reference tools outside Git.
