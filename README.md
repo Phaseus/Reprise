@@ -9,6 +9,11 @@ Pak. **Open mod** restores edits from the companion `.reprise` project or
 recovers encoded audio from a compatible Pak. Keep projects private because
 they contain full audio sources. Installation remains manual.
 
+## Before You Begin
+
+This software requires extracting the game audio yourself. You can do so via [FModel](https://github.com/4sval/FModel). 
+You may need a Mappings.usmap file in order to decrypt the Omega Strikers pak file. You can acquire it via the [Omega Strikers Modding Discord server](https://discord.gg/cqQZzvk6x7) under the ```#resources``` channel.
+
 ## Windows x64 release
 
 Extract `Reprise-win-x64.zip` into a writable folder and run `Reprise.exe`.
