@@ -6,6 +6,8 @@ using System.Xml.Linq;
 
 namespace Reprise.Core;
 
+public enum WemEncoder { Wav2Wem, WwiseConsole }
+
 internal interface IAudioConversionTools
 {
     Task DecodeAsync(string input, string pcm, int rate, int channels, long byteLimit, CancellationToken token);
@@ -13,7 +15,8 @@ internal interface IAudioConversionTools
 }
 
 /// <summary>Only runs explicitly configured local tools. A disposable project isolates authoring state.</summary>
-internal sealed class AudioConversionTools(string ffmpeg, string wwiseConsole) : IAudioConversionTools
+internal sealed class AudioConversionTools(string ffmpeg, string encoderPath,
+    WemEncoder encoder = WemEncoder.Wav2Wem) : IAudioConversionTools
 {
     public Task DecodeAsync(string input, string pcm, int rate, int channels, long byteLimit, CancellationToken token)
     {
@@ -28,16 +31,36 @@ internal sealed class AudioConversionTools(string ffmpeg, string wwiseConsole) :
 
     public async Task EncodeAsync(string work, string[] waves, string output, CancellationToken token)
     {
+        if (encoder == WemEncoder.Wav2Wem)
+        {
+            // Match the existing staging contract so both encoders get identical validation.
+            string folder = Directory.CreateDirectory(Path.Combine(output, "Windows")).FullName;
+            foreach (string wave in waves)
+            {
+                token.ThrowIfCancellationRequested();
+                string target = Path.Combine(folder, Path.GetFileNameWithoutExtension(wave) + ".wem");
+                if (File.Exists(target))
+                    throw new IOException($"Refusing to overwrite staged media: {target}");
+                await RunAsync(encoderPath, work, Wav2WemArguments(wave, target), token);
+                if (!File.Exists(target))
+                    throw new InvalidDataException($"wav2wem did not produce {Path.GetFileName(target)}. Check the installed CLI version.");
+            }
+            return;
+        }
+        if (encoder != WemEncoder.WwiseConsole)
+            throw new ArgumentOutOfRangeException(nameof(encoder));
         string project = Path.Combine(work, "Encoder", "Encoder.wproj");
         string manifest = Path.Combine(work, "audio.wsources");
         var sources = new XElement("ExternalSourcesList", new XAttribute("SchemaVersion", 1),
             new XAttribute("Root", work), waves.Select(wave => new XElement("Source",
                 new XAttribute("Path", Path.GetFileName(wave)), new XAttribute("Conversion", "Vorbis Quality High"))));
         sources.Save(manifest);
-        await RunAsync(wwiseConsole, work, ["create-new-project", project, "--platform", "Windows"], token);
-        await RunAsync(wwiseConsole, work, ["convert-external-source", project, "--platform", "Windows",
+        await RunAsync(encoderPath, work, ["create-new-project", project, "--platform", "Windows"], token);
+        await RunAsync(encoderPath, work, ["convert-external-source", project, "--platform", "Windows",
             "--source-file", manifest, "--output", output], token);
     }
+
+    internal static string[] Wav2WemArguments(string wave, string target) => [wave, "-o", target];
 
     internal static async Task RunAsync(string tool, string directory, string[] arguments, CancellationToken token)
     {

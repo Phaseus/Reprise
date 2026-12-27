@@ -67,7 +67,9 @@ The reader requires little-endian RIFF/WAVE and an exact RIFF size within
 the supplied range. It limits each container to 4,096 chunks and requires
 one format chunk and one nonempty data chunk. Each chunk's declared payload
 must fit before seeking. It skips unknown chunks by exact declared length,
-including the observed unpadded odd final data chunks. It does not attempt
+including unpadded odd final data chunks. An odd final `data` chunk may
+also have one zero pad byte inside the declared RIFF size, as observed in
+wav2wem output. That byte does not count toward audio length. It does not attempt
 generic RIFF alignment repair. Separate legacy `vorb` chunks, RIFX, RF64
 and unsupported codecs produce errors. Audio payloads are skipped.
 

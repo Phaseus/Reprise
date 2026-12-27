@@ -3,8 +3,8 @@ using System.Security.Cryptography;
 namespace Reprise.Core;
 
 public sealed record ConversionRequest(string BankPath, uint SourceId, string ReplacementPath, string OutputDirectory,
-    string FfmpegPath, string WwiseConsolePath, uint? IntroId = null, bool RepeatFullSong = false, string? MediaRoot = null,
-    LoopRegion? CustomLoop = null, AudioFades Fades = default);
+    string FfmpegPath, string EncoderPath, uint? IntroId = null, bool RepeatFullSong = false, string? MediaRoot = null,
+    LoopRegion? CustomLoop = null, AudioFades Fades = default, WemEncoder Encoder = WemEncoder.Wav2Wem);
 
 /// <summary>Half-open interval in the resampled PCM, with the corresponding encoded media.</summary>
 public sealed record ConvertedPart(uint SourceId, long StartFrame, long EndFrameExclusive, string Path,
@@ -17,7 +17,7 @@ public sealed record ConversionReport(string OutputDirectory, ReplacementMetadat
 public static class ReplacementConverter
 {
     public static Task<ConversionReport> ConvertAsync(ConversionRequest request, CancellationToken token = default) =>
-        ConvertAsync(request, new AudioConversionTools(request.FfmpegPath, request.WwiseConsolePath), token);
+        ConvertAsync(request, new AudioConversionTools(request.FfmpegPath, request.EncoderPath, request.Encoder), token);
 
     internal static async Task<ConversionReport> ConvertAsync(ConversionRequest request,
         IAudioConversionTools tools, CancellationToken token)
@@ -175,7 +175,7 @@ public static class ReplacementConverter
         string path = Path.Combine(staging, name);
         string generated = Path.Combine(encoded, "Windows", name);
         if (!File.Exists(generated))
-            throw new InvalidDataException($"WwiseConsole did not produce Windows/{name}. Check the conversion preset and console version.");
+            throw new InvalidDataException($"The encoder did not produce Windows/{name}. Check the encoder version and settings.");
         File.Move(generated, path);
         var report = WemInspector.InspectFile(path, token);
         long frames = part.EndSampleExclusive - part.StartSample;

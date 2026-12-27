@@ -548,10 +548,13 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     public async Task<string?> ExportAsync(string modName, IReadOnlyList<SongEdit> selected)
     {
         if (!CanExport || Game is not { } game) return null;
-        if (!File.Exists(game.Console) || !File.Exists(game.Ffmpeg))
-        {
-            throw new InvalidOperationException("Choose FFmpeg and WwiseConsole in Game settings.");
-        }
+        if (!File.Exists(game.Ffmpeg))
+            throw new InvalidOperationException("Choose FFmpeg in Game settings.");
+        var settings = ModSettingsFor(game);
+        if (!File.Exists(settings.EncoderPath))
+            throw new InvalidOperationException(settings.Encoder == WemEncoder.Wav2Wem
+                ? "Choose wav2wem.exe in Game settings or select an installed Wwise Authoring encoder."
+                : "Choose WwiseConsole.exe in Game settings or switch to wav2wem.");
         if (Playing) TogglePlay();
         using var op = new CancellationTokenSource();
         export = op;
@@ -565,7 +568,6 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
                 Directory.CreateDirectory(directory);
                 return OmegaStrikersPackage.ModPaths(directory, modName);
             }, op.Token);
-            var settings = ModSettingsFor(game);
             var progress = new Progress<string>(message => { if (export == op) Status = message; });
             await Task.Run(() => ModBatch.ExportAsync(settings, selected, output, progress, op.Token), op.Token);
             Status = $"Verified {selected.Count} song(s) and saved project   ·   {output}";

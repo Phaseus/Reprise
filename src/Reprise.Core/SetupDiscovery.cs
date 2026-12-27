@@ -1,9 +1,10 @@
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace Reprise.Core;
 
 public sealed record ProfileOption(string Game, string Path);
-public sealed record ToolPaths(string? Ffmpeg, string? Vgmstream, string? Console);
+public sealed record ToolPaths(string? Ffmpeg, string? Vgmstream, string? Console, string? Wav2Wem = null);
 
 public static class SetupDiscovery
 {
@@ -43,10 +44,35 @@ public static class SetupDiscovery
             var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
             versions.AddRange(Directory.EnumerateDirectories(root, "Wwise *", options));
         }
-        string? authoring = versions.OrderByDescending(dir =>
+        var consoles = versions.OrderByDescending(dir =>
             Version.TryParse(Path.GetFileName(dir)[6..], out var version) ? version : null)
-            .Select(dir => Path.Combine(dir, "Authoring", "x64", "Release", "bin", "WwiseConsole.exe"))
-            .FirstOrDefault(File.Exists);
-        return new(Find("ffmpeg.exe"), Find("vgmstream-cli.exe"), Find("WwiseConsole.exe") ?? authoring);
+            .Select(dir => Path.Combine(dir, "Authoring", "x64", "Release", "bin", "WwiseConsole.exe"));
+        var candidates = paths.Select(dir => Path.Combine(dir, "WwiseConsole.exe")).Concat(consoles)
+            .Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return new(Find("ffmpeg.exe"), Find("vgmstream-cli.exe"),
+            candidates.FirstOrDefault(IsAuthoringInstall) ?? candidates.FirstOrDefault(), Find("wav2wem.exe"));
     }
+
+    // Inspect local product resources without launching executables discovered on PATH.
+    public static bool IsAuthoringInstall(string? console)
+    {
+        if (string.IsNullOrWhiteSpace(console) || !Path.IsPathFullyQualified(console) ||
+            !Path.GetFileName(console).Equals("WwiseConsole.exe", StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(console)) return false;
+        string directory = Path.GetDirectoryName(console)!;
+        if (!File.Exists(Path.Combine(directory, "Wwise.exe")) || !File.Exists(Path.Combine(directory, "AKBase.dll")))
+            return false;
+        try
+        {
+            var info = FileVersionInfo.GetVersionInfo(console);
+            return info is { ProductName: "Wwise", CompanyName: "Audiokinetic Inc.", OriginalFilename: "WwiseConsole.exe" };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    public static WemEncoder DefaultEncoder(string? wav2wem, string? console) =>
+        !File.Exists(wav2wem) && IsAuthoringInstall(console) ? WemEncoder.WwiseConsole : WemEncoder.Wav2Wem;
 }

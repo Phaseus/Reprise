@@ -8,8 +8,11 @@ public sealed partial class Workspace
 {
     private readonly List<OpenedMod> imports = [];
 
-    private ModSettings ModSettingsFor(GameSettings game) =>
-        new(OriginalBank, game.Assets, game.Ffmpeg, game.Console, game.Vgmstream);
+    private ModSettings ModSettingsFor(GameSettings game)
+    {
+        var encoder = game.SelectedEncoder;
+        return new(OriginalBank, game.Assets, game.Ffmpeg, game.PathFor(encoder), game.Vgmstream, encoder);
+    }
 
     internal IReadOnlyList<ExportItem> ExportItems()
     {

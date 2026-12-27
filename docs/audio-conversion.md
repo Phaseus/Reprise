@@ -1,4 +1,4 @@
-# Phase 6 replacement conversion
+# Replacement conversion
 
 `convert` creates a new folder containing a copy of one v145 SoundBank and
 one or two loose Vorbis WEMs named by source ID. This is an **offline test
@@ -10,15 +10,16 @@ handling remain unverified.
 ## Run a conversion
 
 Use Windows x64, the .NET 10 SDK and trusted local executables. The tested
-tools are FFmpeg 9.1 and WwiseConsole 2024.1.5.8803 with its Windows factory
-conversion presets. No tools are bundled or downloaded. Supply the exact
+tools are FFmpeg 9.1 with either wav2wem or WwiseConsole 2024.1.5.8803
+with its Windows factory conversion presets. Supply exactly one of
+`--wav2wem` and `--wwise-console`. No tools are bundled or downloaded. Supply the exact
 executable paths. Reprise never opens an existing authoring project.
 
 From the repository root in PowerShell, set the paths to your own files.
 Create the parent test folder first. Leave the individual export names free.
 
 ```powershell
-$tools = @('--ffmpeg', 'path/to/ffmpeg.exe', '--wwise-console', 'path/to/WwiseConsole.exe')
+$tools = @('--ffmpeg', 'path/to/ffmpeg.exe', '--wav2wem', 'path/to/wav2wem.exe')
 $pair = @('convert', 'path/to/mus.bnk', '423360369', 'path/to/song.wav',
           '--intro', '128186285', '--media-root', 'path/to/extracted')
 dotnet run --project src/Reprise.Cli -- @pair @tools --output "path/to/TestOutput/theme-only"
@@ -73,7 +74,8 @@ dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/full-song/mu
    single-file loop can replace an original WEM whose only discrepancy
    is its stored size when there is one loose Vorbis file with the exact
    expected duration. Final size and timing checks remain mandatory.
-5. Run WwiseConsole `create-new-project` and `convert-external-source`
+5. With wav2wem, encode each staged part using `wav2wem input.wav -o output.wem`
+   at the tool's default quality. With WwiseConsole, run `create-new-project` and `convert-external-source`
    with the Windows platform and **Vorbis Quality High** preset in a
    temporary directory. Require `Windows/<source-id>.wem` for every part.
    Validate RIFF framing, supported Vorbis layout, rate, channels, exact
@@ -94,13 +96,34 @@ dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/full-song/mu
    Failure or cancellation triggers staging cleanup. A process crash can
    leave a temporary directory ending in `.tmp`.
 
+## Phase 9 encoder checks
+
+The local Windows [wav2wem](https://github.com/pas2k/wav2wem) build
+(SHA-256 `5A10738A73D5451EDE6A526A7AA0BFE7F42B41FAFFE78C9B62EC9F223F91D736`)
+encoded a 30.123-second stereo test tone against the Omega Strikers v145
+bank. Independent vgmstream decoding produced these PCM frame counts.
+
+| Target | Rate | Frames per channel |
+| --- | ---: | ---: |
+| Round One intro | 48,000 Hz | 644,800 |
+| Round One theme | 48,000 Hz | 801,104 |
+| Neon Lobby | 44,100 Hz | 1,328,425 |
+
+Both Paks passed offline verification. WwiseConsole 2024.1.5.8803 produced
+the same Round One frame counts with different encoded sizes. Batch export
+also verified a two-song Pak and companion project with a custom pair loop.
+Game playback, seeking and loop transitions with wav2wem remain unverified.
+The earlier practice test used WwiseConsole.
+
 ## Tooling and distribution
 
-Building, inspecting and running synthetic tests do not need either tool.
+Building, inspecting and running synthetic tests do not need external audio tools.
 Conversion launches external processes through explicit argument lists
 with no shell. Versions, available presets and output layout may differ on
 other installations. Review [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html)
 for the specific build and the applicable Audiokinetic terms before any
 redistribution decision. This implementation grants no redistribution
-rights and adds no binary dependencies to the repository. A portable
-end-user encoding workflow remains open.
+rights and adds no binary dependencies to the repository. The upstream
+wav2wem project identifies its license as GPLv2. Review its license,
+embedded tools, notices and corresponding source requirements before
+redistributing a build. The release script excludes local tools.

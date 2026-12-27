@@ -4,8 +4,10 @@ using Reprise.Core;
 namespace Reprise.Desktop;
 
 public sealed record GameSettings(string Name, string Assets, string Profile, string Output,
-    string Ffmpeg, string Vgmstream, string Console)
+    string Ffmpeg, string Vgmstream, string Console, string Wav2Wem = "", WemEncoder? Encoder = null)
 {
+    internal WemEncoder SelectedEncoder => Encoder ?? SetupDiscovery.DefaultEncoder(Wav2Wem, Console);
+    internal string PathFor(WemEncoder encoder) => encoder == WemEncoder.WwiseConsole ? Console : Wav2Wem;
     public GameProfile? ReadProfile() => Profile.Length == 0 ? null : GameProfile.Load(Profile, Name);
 }
 
@@ -24,7 +26,8 @@ public sealed record Preferences(string? LastGame, GameSettings[] Games)
         var config = JsonSerializer.Deserialize<Preferences>(file);
         if (config?.Games == null || config.Games.Any(g => g == null || string.IsNullOrWhiteSpace(g.Name) ||
             string.IsNullOrWhiteSpace(g.Assets) || g.Profile == null || g.Output == null ||
-            g.Ffmpeg == null || g.Vgmstream == null || g.Console == null))
+            g.Ffmpeg == null || g.Vgmstream == null || g.Console == null || g.Wav2Wem == null ||
+            g.Encoder is { } encoder && !Enum.IsDefined(encoder)))
             throw new InvalidDataException("Invalid Reprise.local.json. Check the saved game paths.");
         if (config.Games.Select(g => g.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != config.Games.Length)
             throw new InvalidDataException("Duplicate game names in Reprise.local.json.");

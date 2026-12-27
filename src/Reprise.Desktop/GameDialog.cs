@@ -53,8 +53,34 @@ public sealed class GameDialog : Window
             () => AppFolders.FirstFolder(Path.Combine(AppFolders.Root, "Tools", "FFmpeg", "bin"), Path.Combine(AppFolders.Root, "Tools")));
         var vgm = Field("vgmstream-cli", game?.Vgmstream, "For original Vorbis WEM playback", "exe",
             () => AppFolders.FirstFolder(Path.Combine(AppFolders.Root, "Tools", "vgmstream"), Path.Combine(AppFolders.Root, "Tools")));
-        var console = Field("WwiseConsole", game?.Console, "For mod export", "exe",
+        fields.Children.Add(new TextBlock { Text = "WEM encoder", FontSize = 13 });
+        var encoder = new ComboBox
+        {
+            ItemsSource = new[] { "Automatic", "wav2wem (experimental)", "Wwise Authoring (advanced)" },
+            SelectedIndex = game?.Encoder switch { WemEncoder.Wav2Wem => 1, WemEncoder.WwiseConsole => 2, _ => 0 },
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        fields.Children.Add(encoder);
+        var encoderHint = new TextBlock { Classes = { "hint" }, TextWrapping = TextWrapping.Wrap };
+        fields.Children.Add(encoderHint);
+        var wav2wem = Field("wav2wem", game?.Wav2Wem, "Browse to wav2wem.exe", "exe",
+            () => AppFolders.FirstFolder(Path.Combine(AppFolders.Root, "Tools", "wav2wem"), Path.Combine(AppFolders.Root, "Tools")));
+        var console = Field("WwiseConsole (advanced)", game?.Console, "Optional Wwise Authoring installation", "exe",
             () => AppFolders.FirstFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Audiokinetic")));
+        WemEncoder? Choice() => encoder.SelectedIndex switch { 1 => WemEncoder.Wav2Wem, 2 => WemEncoder.WwiseConsole, _ => null };
+        void RefreshEncoder()
+        {
+            var selected = Choice() ?? SetupDiscovery.DefaultEncoder(Value(wav2wem), Value(console));
+            bool authoring = selected == WemEncoder.WwiseConsole;
+            launcher.IsVisible = authoring && !File.Exists(Value(console));
+            encoderHint.Text = authoring ? "Export uses WwiseConsole from Wwise Authoring."
+                : File.Exists(Value(wav2wem)) ? "Export uses wav2wem. In-game compatibility is experimental."
+                : "For export, browse to wav2wem.exe or select Wwise Authoring above.";
+        }
+        encoder.SelectionChanged += (_, _) => RefreshEncoder();
+        wav2wem.TextChanged += (_, _) => RefreshEncoder();
+        console.TextChanged += (_, _) => RefreshEncoder();
+        RefreshEncoder();
         var save = new Button { Content = "Save and scan", Classes = { "primary" } };
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => Close(null);
@@ -92,10 +118,14 @@ public sealed class GameDialog : Window
             }
             Fill(ffmpeg, found.Ffmpeg, g => g.Ffmpeg);
             Fill(vgm, found.Vgmstream, g => g.Vgmstream);
-            Fill(console, found.Console, g => g.Console);
+            if (!File.Exists(Value(wav2wem)))
+                wav2wem.Text = (saved ?? []).Select(g => g.Wav2Wem).FirstOrDefault(File.Exists) ?? found.Wav2Wem;
+            if (!File.Exists(Value(console)))
+                console.Text = (saved ?? []).Select(g => g.Console).FirstOrDefault(SetupDiscovery.IsAuthoringInstall)
+                    ?? (SetupDiscovery.IsAuthoringInstall(found.Console) ? found.Console : "");
             installFf.IsVisible = !File.Exists(Value(ffmpeg));
             installVg.IsVisible = !File.Exists(Value(vgm));
-            launcher.IsVisible = !File.Exists(Value(console));
+            RefreshEncoder();
             note.Text = "Review detected paths before saving. Browse to override them.";
         }
         async Task RunSetup(Func<Task> action)
@@ -154,7 +184,7 @@ public sealed class GameDialog : Window
                 string outputPath = Value(output);
                 if (outputPath.Equals(AppFolders.Output, StringComparison.OrdinalIgnoreCase)) outputPath = "";
                 var result = new GameSettings(Value(name), Value(assets), Value(profile), outputPath,
-                    Value(ffmpeg), Value(vgm), Value(console));
+                    Value(ffmpeg), Value(vgm), Value(console), Value(wav2wem), Choice());
                 await Task.Run(() =>
                 {
                     if (result.Name.Length == 0 || !Directory.Exists(result.Assets))
@@ -162,7 +192,7 @@ public sealed class GameDialog : Window
                     GameFolders.Output(AppFolders.Root, result.Output, result.Name);
                     if (result.Output.Length > 0 && !Directory.Exists(result.Output))
                         throw new InvalidDataException("Choose an existing output folder.");
-                    foreach (string tool in new[] { result.Ffmpeg, result.Vgmstream, result.Console })
+                    foreach (string tool in new[] { result.Ffmpeg, result.Vgmstream, result.PathFor(result.SelectedEncoder) })
                         if (tool.Length != 0 && (!File.Exists(tool) || !tool.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
                             throw new InvalidDataException("Choose existing executables or leave optional tools blank.");
                     result.ReadProfile();

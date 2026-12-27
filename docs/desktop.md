@@ -25,7 +25,9 @@ Profile JSON is read as metadata and cannot select executables.
 | Mod output root | Defaults to `Output`. Clear a custom path and save to restore the default. |
 | FFmpeg | Replacement preview for MP3, Ogg Vorbis and other supported WAV layouts, plus conversion |
 | vgmstream-cli | Decode original Vorbis WEMs |
-| WwiseConsole | Encode replacement WEMs during export |
+| WEM encoder | Automatic, wav2wem (experimental) or Wwise Authoring (advanced) |
+| wav2wem | Local executable for export without an Authoring installation |
+| WwiseConsole | Alternative encoder from an existing Wwise Authoring installation |
 
 Development builds use the directory containing `Reprise.slnx` for
 `Config` and `Output`. Standalone copies use the executable directory.
@@ -45,8 +47,20 @@ actions. They request user scope from the winget source with exact IDs
 `Gyan.FFmpeg` and `vgmstream.vgmstream`, without upgrading existing tools.
 They require Windows App Installer and internet access. If agreements
 or installer prompts block unattended setup, install manually and rescan.
-**Get Wwise** opens Audiokinetic's download page. Install Authoring there
+**Get Wwise** appears when the advanced option needs a path. It opens
+Audiokinetic's download page. Install Authoring there
 and rescan for WwiseConsole. No executable comes from a profile.
+
+**Automatic** prefers the configured `wav2wem.exe` when present. Use **Find
+installed tools** to locate it in `Tools`, `Tools/wav2wem` or PATH, or browse
+to a trusted binary. Reprise does not install it. Without wav2wem, Automatic
+only selects WwiseConsole when its Audiokinetic product metadata matches and
+the same folder contains `Wwise.exe` and `AKBase.dll`. This check does not run
+the console or guarantee that all presets work. Without either tool, browsing
+remains available and export prompts for wav2wem. Each game remembers the
+selection. Older settings start on Automatic with their saved paths. Open
+settings and save to pick up a newly added tool. Explicit choices never
+switch silently if a tool is missing or an encode fails.
 
 A single matching numeric WEM takes priority over a numeric WAV, followed
 by a decoded `<id>.wem.wav` fallback. Ambiguous candidates of equal priority

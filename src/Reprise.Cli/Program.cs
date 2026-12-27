@@ -12,7 +12,7 @@ const string usage = """
            Reprise.Cli patch <bank> <source-id> <audio-file> (--dry-run | --output <new.bnk>)
                             [--intro <source-id> [--loop-full]] [--media-root <directory>] [--json]
            Reprise.Cli convert <bank> <source-id> <audio-file> --output <new-directory>
-                              --ffmpeg <executable> --wwise-console <executable>
+                              --ffmpeg <executable> (--wav2wem <executable> | --wwise-console <executable>)
                               [--intro <source-id> [--loop-full]] [--media-root <directory>] [--json]
            Reprise.Cli package <conversion-directory> --original-bank <mus.bnk> --output <new.pak> [--json]
     """;
@@ -36,7 +36,7 @@ var flags = new HashSet<string>();
 string? mediaRoot = null;
 string? destination = null;
 string? originalBank = null;
-string? ffmpeg = null, console = null;
+string? ffmpeg = null, console = null, wav2wem = null;
 for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
 {
     string flag = args[i];
@@ -50,7 +50,7 @@ for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
         "--original-bank" => command == "package",
         "--loop-full" => command is "patch" or "convert",
         "--dry-run" => command == "patch",
-        "--ffmpeg" or "--wwise-console" => command == "convert",
+        "--ffmpeg" or "--wwise-console" or "--wav2wem" => command == "convert",
         _ => false
     };
     if (!flags.Add(flag) || !allowed)
@@ -67,7 +67,7 @@ for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
         }
         introId = id;
     }
-    if (flag is "--media-root" or "--output" or "--ffmpeg" or "--wwise-console" or "--original-bank")
+    if (flag is "--media-root" or "--output" or "--ffmpeg" or "--wwise-console" or "--wav2wem" or "--original-bank")
     {
         if (++i >= args.Length || !IsPath(args[i]))
         {
@@ -80,6 +80,7 @@ for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
             case "--original-bank": originalBank = args[i]; break;
             case "--ffmpeg": ffmpeg = args[i]; break;
             case "--wwise-console": console = args[i]; break;
+            case "--wav2wem": wav2wem = args[i]; break;
             default: mediaRoot = args[i]; break;
         }
     }
@@ -87,7 +88,7 @@ for (int i = usesAudio ? 4 : 2; i < args.Length; i++)
 
 if ((command == "patch" && flags.Contains("--dry-run") == (destination != null)) ||
     (command == "package" && (destination == null || originalBank == null)) ||
-    (command == "convert" && (destination == null || ffmpeg == null || console == null)) ||
+    (command == "convert" && (destination == null || ffmpeg == null || (console == null) == (wav2wem == null))) ||
     (flags.Contains("--loop-full") && introId == null))
 {
     Console.Error.WriteLine(usage);
@@ -119,8 +120,9 @@ try
     }
     else if (command == "convert")
     {
-        var request = new ConversionRequest(args[1], sourceId, args[3], destination!, ffmpeg!, console!,
-            introId, flags.Contains("--loop-full"), mediaRoot);
+        var request = new ConversionRequest(args[1], sourceId, args[3], destination!, ffmpeg!, wav2wem ?? console!,
+            introId, flags.Contains("--loop-full"), mediaRoot,
+            Encoder: wav2wem == null ? WemEncoder.WwiseConsole : WemEncoder.Wav2Wem);
         var report = await ReplacementConverter.ConvertAsync(request, cancellation.Token);
         await WriteReport(report, PrintConversion, false);
     }

@@ -2,14 +2,15 @@ using System.Security.Cryptography;
 
 namespace Reprise.Core;
 
-public sealed record ModSettings(string Bank, string Assets, string Ffmpeg, string Console, string Vgmstream);
+public sealed record ModSettings(string Bank, string Assets, string Ffmpeg, string EncoderPath, string Vgmstream,
+    WemEncoder Encoder = WemEncoder.Wav2Wem);
 
 public static class ModBatch
 {
     public static Task ExportAsync(ModSettings settings, IReadOnlyList<SongEdit> songs, string package,
         IProgress<string>? progress, CancellationToken token) =>
         ExportAsync(settings, songs, package, progress, token, OmegaStrikersPackage.OriginalSha256,
-            new AudioConversionTools(settings.Ffmpeg, settings.Console));
+            new AudioConversionTools(settings.Ffmpeg, settings.EncoderPath, settings.Encoder));
 
     internal static async Task ExportAsync(ModSettings settings, IReadOnlyList<SongEdit> songs, string package,
         IProgress<string>? progress, CancellationToken token, string referenceHash, IAudioConversionTools tools)
@@ -62,7 +63,7 @@ public static class ModBatch
                     }
                     bool full = song.IntroId != null && (selected == null ? song.RepeatFull : selected.ReturnFrame == 0);
                     var request = new ConversionRequest(settings.Bank, song.Id, source, stem, settings.Ffmpeg,
-                        settings.Console, song.IntroId, full, settings.Assets, selected, song.Fades);
+                        settings.EncoderPath, song.IntroId, full, settings.Assets, selected, song.Fades, settings.Encoder);
                     var converted = await ReplacementConverter.ConvertAsync(request, tools, token);
                     string part = stem + ".pak";
                     await OmegaStrikersPackage.CreateAsync(stem, settings.Bank, part, referenceHash, token, converted);

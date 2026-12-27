@@ -30,6 +30,40 @@ public sealed class ConversionTests : IDisposable
     private SongEdit Single(uint id) => new(id, null, request.ReplacementPath, 0, [], false, default);
 
     [Fact]
+    public void AutoSelectionRejectsLooseAndInvalidAuthoringFiles()
+    {
+        string console = Path.Combine(root.FullName, "WwiseConsole.exe");
+        string encoder = Path.Combine(root.FullName, "wav2wem.exe");
+        Assert.Equal(WemEncoder.Wav2Wem, SetupDiscovery.DefaultEncoder(null, null));
+        File.WriteAllText(console, "not an executable");
+        Assert.False(SetupDiscovery.IsAuthoringInstall(console));
+        File.WriteAllText(Path.Combine(root.FullName, "Wwise.exe"), "");
+        File.WriteAllText(Path.Combine(root.FullName, "AKBase.dll"), "");
+        Assert.Equal(WemEncoder.Wav2Wem, SetupDiscovery.DefaultEncoder(null, console));
+        File.WriteAllText(encoder, "never execute");
+        var found = SetupDiscovery.FindTools([root.FullName], []);
+        Assert.Equal(encoder, found.Wav2Wem);
+        Assert.Equal(WemEncoder.Wav2Wem, SetupDiscovery.DefaultEncoder(found.Wav2Wem, found.Console));
+    }
+
+    [Fact]
+    public async Task IndependentEncoderPreservesExistingOutputAndDoesNotStartAuthoring()
+    {
+        var encoder = new AudioConversionTools("", "missing.exe", WemEncoder.Wav2Wem);
+        string work = Directory.CreateDirectory(Path.Combine(root.FullName, "work space")).FullName;
+        string output = Path.Combine(work, "encoded");
+        string target = Path.Combine(Directory.CreateDirectory(Path.Combine(output, "Windows")).FullName, "57.wem");
+        string input = Path.Combine(work, "57.wav");
+        Assert.Equal([input, "-o", target], AudioConversionTools.Wav2WemArguments(input, target));
+        File.WriteAllText(target, "existing");
+        await Assert.ThrowsAsync<IOException>(() => encoder.EncodeAsync(work, [input], output, default));
+        Assert.Equal("existing", File.ReadAllText(target));
+        await Assert.ThrowsAsync<FileNotFoundException>(() =>
+            encoder.EncodeAsync(work, [Path.Combine(work, "58.wav")], output, default));
+        Assert.False(File.Exists(Path.Combine(work, "audio.wsources")));
+    }
+
+    [Fact]
     public async Task BatchCombinesTwoTracksWithoutLeavingConversionFolders()
     {
         var hash = BankHash;

@@ -14,11 +14,13 @@ internal static class DependencySetup
         string[] programs = [Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Path.Combine(Local, "Programs")];
         var paths = new List<string> { Path.Combine(Microsoft, "WinGet", "Links") };
-        foreach (var folder in programs.Append(Path.Combine(AppFolders.Root, "Tools"))
-                     .Append(Path.Combine(AppContext.BaseDirectory, "Tools")))
+        var portable = new[] { Path.Combine(AppFolders.Root, "Tools"), Path.Combine(AppContext.BaseDirectory, "Tools") };
+        paths.AddRange(portable);
+        foreach (var folder in programs.Concat(portable))
         {
             paths.Add(Path.Combine(folder, "FFmpeg", "bin"));
             paths.Add(Path.Combine(folder, "vgmstream"));
+            paths.Add(Path.Combine(folder, "wav2wem"));
         }
         string? wwise = Environment.GetEnvironmentVariable("WWISEROOT");
         if (!string.IsNullOrEmpty(wwise))

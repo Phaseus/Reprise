@@ -44,7 +44,8 @@ $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
 ```
 
 Core and CLI use only .NET libraries. Desktop uses Avalonia and NAudio.
-Conversion runs local FFmpeg and WwiseConsole executables. WEM playback
+Phase 9 conversion uses FFmpeg plus either [wav2wem](https://github.com/pas2k/wav2wem)
+(experimental) or an existing Wwise Authoring installation. WEM playback
 can require vgmstream-cli. Builds and synthetic tests need no game assets
 or external audio tools.
 
@@ -53,6 +54,10 @@ or external audio tools.
 Select **Add game**, choose a bundled [game profile](docs/game-specific-settings.md)
 or use Generic, then enter the extracted audio folder. Setup detects local
 audio tools and offers optional WinGet installs for FFmpeg and vgmstream.
+For export without Wwise, place a trusted `wav2wem.exe` in `Tools` beside
+the application or browse to it in **Game settings**. Choose **Find installed
+tools** and save. Automatic selection prefers wav2wem. See the
+[encoder checks](docs/audio-conversion.md#phase-9-encoder-checks) before testing in game.
 Search by title or WEM ID.
 Select either part of a configured song and click **Set editor** to hear
 both together. Drop one complete MP3, Ogg Vorbis or WAV file to replace
@@ -205,7 +210,7 @@ uses the default Round One loop. Add `--loop-full` to repeat the entire
 song or omit `--intro` to replace just one source.
 
 ```powershell
-$tools = @('--ffmpeg', 'path/to/ffmpeg.exe', '--wwise-console', 'path/to/WwiseConsole.exe')
+$tools = @('--ffmpeg', 'path/to/ffmpeg.exe', '--wav2wem', 'path/to/wav2wem.exe')
 dotnet run --project src/Reprise.Cli -- convert "path/to/mus.bnk" 423360369 "path/to/song.wav" --intro 128186285 --media-root "path/to/extracted" @tools --output "path/to/TestOutput/round-one" --json
 dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/round-one/mus.bnk" --media
 ```

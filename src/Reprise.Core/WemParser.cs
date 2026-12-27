@@ -51,6 +51,10 @@ internal sealed class WemParser(BinaryReader reader, long end, CancellationToken
 
             // WEM uses exact chunk sizes. In particular, odd final data sizes can be unpadded.
             reader.BaseStream.Position += length;
+            // wav2wem also emits RIFF word padding after odd final data payloads.
+            // Count it in the file size, never in the audio bytes or seek offsets.
+            if (Chunk == "data" && (length & 1) != 0 && end - Position == 1 && reader.ReadByte() != 0)
+                throw new InvalidDataException("Expected zero padding after odd final WEM data.");
         }
 
         if (format == null || data == null || data.Size == 0)

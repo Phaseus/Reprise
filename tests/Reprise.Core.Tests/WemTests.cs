@@ -40,6 +40,17 @@ public sealed class WemTests : IDisposable
     }
 
     [Fact]
+    public void AcceptsOnlyOneZeroPadAfterOddFinalData()
+    {
+        var report = Inspect(Riff(Format(), Data(), [0]));
+        Assert.Equal(5u, report.Metadata!.DataSize);
+        Assert.Equal(report.Size - 1, report.Metadata.DataOffset + 5);
+        Assert.True(Inspect(Riff(Format(), Data(), [1])).HasErrors);
+        Assert.True(Inspect(Riff(Format(), Data(), [0, 0])).HasErrors);
+        Assert.True(Inspect(Riff(Format(), Chunk("data", new byte[6]), [0])).HasErrors);
+    }
+
+    [Fact]
     public void ReadsPcmFramesAndDoesNotGuessIdsOrSampleCounts()
     {
         var report = Inspect(Pcm(), "intro.wem");
