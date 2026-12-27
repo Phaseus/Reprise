@@ -247,3 +247,7 @@ testing. See the [format notes](docs/soundbank-inspection.md).
 Keep proprietary assets, generated inventories and reference tools outside Git.
 The project license has yet to be selected. External tools, game assets and
 community reference data have separate redistribution terms.
+
+## Credits and Thanks
+This project would not have been possible without the documentation of the Omega Strikers modding community.
+I'd also like to thank [blals](https://github.com/WWYDF) for maintaining documentation of the Omega Strikers audio files so it was easy to test and verify everything works.
