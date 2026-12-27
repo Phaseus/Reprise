@@ -12,7 +12,7 @@ they contain full audio sources. Installation remains manual.
 ## Before You Begin
 
 This software requires extracting the game audio yourself. You can do so via [FModel](https://github.com/4sval/FModel). 
-You may need a Mappings.usmap file in order to decrypt the Omega Strikers pak file. You can acquire it via the [Omega Strikers Modding Discord server](https://discord.gg/cqQZzvk6x7) under the ```#resources``` channel.
+You may need a Mappings.usmap file in order to decrypt the Omega Strikers pak file. You can acquire it via the [Omega Strikers Modding Discord server](https://discord.gg/3MWZDfvExh) under the ```#resources``` channel.
 
 ## Windows x64 release
 
