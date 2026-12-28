@@ -94,8 +94,9 @@ Each input frame belongs to exactly one part. Both must be nonempty.
 
 The current preview requires the same event, Play action, switch key and
 parent playlist. It checks a continuous sequence with exactly two ordered
-leaves, fixed loop values, no shuffle, untrimmed full-span segments, boundary
-cues and a single wildcard exit-marker rule with zero fade times and offsets.
+leaves, fixed loop values, no shuffle and a single wildcard exit-marker rule
+with zero fade times and offsets. Ordinary clips use untrimmed full-span segments
+and boundary cues. See [paired clip normalization](#paired-clip-normalization) for exceptions.
 The exit cue can precede the segment end by less than one 48 kHz reference
 frame (1000/48000 ms). The supported Omega Strikers bank has gaps of
 about 0.008 ms for Nao's theme and 0.013 ms for Kai's intro. Both the
@@ -120,3 +121,30 @@ playlist. No game event or loading screen is explicitly restarted.
 
 See the [Round One case study](omega-strikers.md#phase-4-round-one) and
 the [manual practice-match result](omega-strikers.md#phase-7-practice-match).
+
+## Paired clip normalization
+
+The v145 export path recognizes the following layouts by fields, independent
+of song IDs. The original playlist, route, sharing and media checks still apply.
+
+- An unautomated end cut with zero start and entry must end at the segment
+  boundary within 0.001 ms. The exit cue must equal the segment duration.
+- A terminal type 4 fade (interpolations 9/7/9, values 1/1/0) permits up to
+  one 48 kHz frame of end cut with start and entry at zero and exit at the end.
+- A padded clip must have a positive play offset canceled by its signed
+  begin trim, a positive end trim, a type 3 pre-entry rise (1/9) and a type 4
+  terminal fade (9/0/9) containing the exit cue. Both automated layouts
+  require the fade endpoint to equal the segment duration in float32 seconds
+  and the clip end to agree within one 48 kHz frame.
+
+In the local Omega Strikers bank, playlist 931857062 has a −0.020833 ms
+intro trim and a theme with a 166.529 ms offset, −166.529 ms begin trim
+and 4.479 ms end trim. Playlist 455966363 pairs an 11.042 ms intro cut
+with a terminal theme fade. These measurements describe the original bank.
+
+For affected clips Reprise resets play offset, trims and entry to zero,
+sets segment duration and exit to the new part's frame count × 1000 / sample
+rate in milliseconds, and flattens recognized fades to unity across that part.
+The original recording's overlap and fades are discarded. The replacement
+uses the user's audio fades. Both media stay linked for package verification
+independently of the repeat mode. In-game transitions remain unverified.

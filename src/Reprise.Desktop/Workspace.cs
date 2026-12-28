@@ -16,6 +16,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
 
     private sealed class Song
     {
+        public SavedSong? Saved;
         public string? Replacement;
         public bool Full;
         public bool ThemeOnly;
@@ -102,6 +103,18 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     }
 
     public string Count => Filtered.Count.ToString();
+    private bool modifiedOnly;
+    public bool ModifiedOnly
+    {
+        get => modifiedOnly;
+        set
+        {
+            if (modifiedOnly == value) return;
+            modifiedOnly = value;
+            Changed(nameof(ModifiedOnly));
+            Filter();
+        }
+    }
     public string Query
     {
         get => query;
@@ -177,6 +190,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     {
         if (Current.Fades == fades || fades.InMs is < 0 or > 60000 || fades.OutMs is < 0 or > 60000) return;
         Current.Fades = fades;
+        MarkEdited();
         player?.Cursor.SetFades(fades);
         Changed(nameof(FadeInMs), nameof(FadeOutMs), nameof(CanExport), nameof(ExportHint));
     }
@@ -246,7 +260,6 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         if (Exporting)
             return;
         var previous = game == Game ? track : null;
-        var priorTracks = (game == Game ? tracks : []).ToLookup(t => (t.Id, t.BankPath));
         ClearAudio();
         Game = game;
         tracks = [];
@@ -268,18 +281,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
             }, op.Token);
             if (op != loading)
                 return;
-            tracks = library.Tracks;
-            LibraryTracks = tracks.Where(t => !t.CatalogOnly).ToArray();
-            SetCategories(categories.Concat(tracks.SelectMany(t => SoundCategory.Split(t.Category))));
-            foreach (var item in tracks)
-            {
-                var old = priorTracks[(item.Id, item.BankPath)].FirstOrDefault();
-                if (old != null && old != item && songs.Remove((game.Name, old), out var edits))
-                    songs[(game.Name, item)] = edits;
-                else
-                    songs.TryAdd((game.Name, item), new());
-            }
-            Filter();
+            SetLibrary(game, library.Tracks, categories);
             var first = Filtered.FirstOrDefault(t => previous != null && t.Id == previous.Id && t.BankPath == previous.BankPath)
                         ?? tracks.FirstOrDefault(t => t.IntroId != null && t.AudioPath != null)
                         ?? tracks.FirstOrDefault(t => t.AudioPath != null) ?? Filtered.FirstOrDefault();
@@ -295,6 +297,25 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         finally { Finish(op); }
     }
 
+    internal void SetLibrary(GameSettings game, IReadOnlyList<LibraryTrack> items, IEnumerable<string> categories)
+    {
+        Game = game;
+        var priorTracks = songs.Keys.Where(k => k.Game == game.Name).Select(k => k.Track)
+            .ToLookup(t => (t.Id, t.BankPath, t.IntroId));
+        tracks = items;
+        LibraryTracks = tracks.Where(t => !t.CatalogOnly).ToArray();
+        SetCategories(categories.Concat(tracks.SelectMany(t => SoundCategory.Split(t.Category))));
+        foreach (var item in tracks)
+        {
+            var old = priorTracks[(item.Id, item.BankPath, item.IntroId)].FirstOrDefault();
+            if (old != null && old != item && songs.Remove((game.Name, old), out var edits))
+                songs[(game.Name, item)] = edits;
+            else
+                songs.TryAdd((game.Name, item), new());
+        }
+        Filter();
+    }
+
     private void Filter()
     {
         var selected = Categories.Where(c => c.Selected).Select(c => c.Name).ToArray();
@@ -304,7 +325,10 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
             1 => selected[0],
             _ => $"{(MatchAllCategories ? "All" : "Any")} of {selected.Length} categories"
         };
-        Filtered = GameLibrary.Filter(tracks, selected, query, MatchAllCategories);
+        var matches = GameLibrary.Filter(tracks, selected, query, MatchAllCategories);
+        Filtered = ModifiedOnly && Game is { } game
+            ? matches.Where(t => songs[(game.Name, t)].Modified).ToArray()
+            : matches;
         Changed(nameof(Query), nameof(Filtered), nameof(Count), nameof(CategoryCaption));
     }
 
@@ -315,6 +339,18 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         track = item;
         InSet = HasPair && !Current.ThemeOnly && (HasReplacement || Current.SetLoops.Count > 0 || Current.Full);
         return LoadAsync(Current.Replacement != null);
+    }
+
+    public bool CanRevert => !IsWorking && track != null && Current.Modified;
+    public string RevertLabel => HasPair && !Current.ThemeOnly ? "Revert set…" : "Revert track…";
+
+    internal Task RevertAsync()
+    {
+        if (!CanRevert || Game == null || track == null) return Task.CompletedTask;
+        selectedRegion = 0;
+        songs[(Game.Name, track)] = new() { Saved = Current.Saved };
+        MarkEdited();
+        return LoadAsync(false);
     }
 
     public Task OpenSetAsync()
@@ -347,6 +383,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         Current.Replacement = path;
         Current.ReplacementLoops.Clear();
         Current.ReplacementLoops.Selection = Current.ReplacementLoops.Frames = 0;
+        MarkEdited();
         return LoadAsync(true);
     }
 
@@ -387,20 +424,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
             }, op.Token);
             if (op != loading)
                 return;
-            Audio = clip;
-            player = new Player(clip);
-#if LINUX_DESKTOP
-            player.Stopped += error =>
-            {
-                if (error != null) Status = $"Audio device unavailable. {error}";
-                Tick();
-            };
-#endif
-            player.Cursor.SetFades(Current.Fades);
-            Custom.Rate = clip.Rate;
-            Custom.Frames = clip.Frames;
-            if (Custom.RemoveAll(r => r.End > clip.Frames) > 0) Custom.Selection = 0;
-            UpdatePreset();
+            SetAudio(clip);
             Status = TooShort ? "Too short for the game intro. Set custom points or choose a longer song." :
                 InSet ? "Set editor   ·   Game loop uses the original intro. Drag A to change the return point." :
                 CanOpenSet ? "Open the set editor to hear the intro and map theme together." :
@@ -410,6 +434,28 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         catch (OperationCanceledException) when (op.IsCancellationRequested) { }
         catch (Exception ex) { if (op == loading) Status = ex.Message; }
         finally { Finish(op); }
+    }
+
+    private void SetAudio(PreviewAudio clip)
+    {
+        Audio = clip;
+        player = new Player(clip);
+#if LINUX_DESKTOP
+        player.Stopped += error =>
+        {
+            if (error != null) Status = $"Audio device unavailable. {error}";
+            Tick();
+        };
+#endif
+        player.Cursor.SetFades(Current.Fades);
+        Custom.Rate = clip.Rate;
+        Custom.Frames = clip.Frames;
+        if (Custom.RemoveAll(r => r.End > clip.Frames) > 0)
+        {
+            Custom.Selection = 0;
+            MarkEdited();
+        }
+        UpdatePreset();
     }
 
     private void UpdatePreset()
@@ -443,13 +489,16 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
 
     public void SetFull(bool full)
     {
+        if (Full == full) return;
         if (IsCustom)
         {
             Custom[selectedRegion - 1] = Region with { RepeatFromStart = full };
+            MarkEdited();
             SelectRegion(selectedRegion);
             return;
         }
         Current.Full = full;
+        MarkEdited();
         UpdatePreset();
     }
 
@@ -511,6 +560,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     private void NotifyRegion()
     {
         Custom.Selection = selectedRegion;
+        MarkEdited();
         Changed(nameof(Full), nameof(RegionIndex), nameof(RegionNames), nameof(StartTime), nameof(EndTime),
             nameof(ShowPair), nameof(ShowRepeatChoice), nameof(RepeatCaption), nameof(InIntro), nameof(IntroCaption), nameof(ThemeCaption),
             nameof(Repeat), nameof(IsCustom), nameof(RegionInfo), nameof(CanExport), nameof(ExportHint));
@@ -642,11 +692,16 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
             string directory = ExportDirectory;
             var (_, output) = await Task.Run(() =>
             {
-                Directory.CreateDirectory(directory);
+                GameFolders.CreateOutputDirectory(directory);
                 return OmegaStrikersPackage.ModPaths(directory, modName);
             }, op.Token);
             var progress = new Progress<string>(message => { if (export == op) Status = message; });
             await Task.Run(() => ModBatch.ExportAsync(settings, selected, output, progress, op.Token), op.Token);
+            var modified = tracks.Where(t => songs[(game.Name, t)].Modified).ToArray();
+            // Exporting a copy must not redirect the next Save away from the open project.
+            if (SaveTarget == null && selected.Count == modified.Length && !HasUnavailableEdits() &&
+                modified.All(t => !HasExtraLoops(t, songs[(game.Name, t)])))
+                MarkSaved(ModProject.CompanionPath(output));
             Status = $"Verified {selected.Count} song(s) and saved project   ·   {output}";
             return output;
         }
@@ -687,6 +742,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     {
         if (names.Length == 0) PropertyChanged?.Invoke(this, new(null));
         foreach (string name in names) PropertyChanged?.Invoke(this, new(name));
+        if (names.Contains(nameof(CanExport))) PropertyChanged?.Invoke(this, new(nameof(CanRevert)));
     }
 
     public void Cancel()
@@ -698,9 +754,11 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
 
     public void Dispose()
     {
+        updateLifetime.Cancel();
+        updateLifetime.Dispose();
         loading?.Cancel();
         export?.Cancel();
         player?.Dispose();
-        foreach (var mod in imports) mod.Dispose();
+        foreach (var entry in imports) entry.Mod.Dispose();
     }
 }

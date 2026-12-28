@@ -9,9 +9,9 @@ internal static partial class PakV3
 
     // Keep the serialized mount and names for verification. Only canonical numeric WEMs
     // and the exact bank path may be staged, regardless of the mount.
-    internal static async Task<uint[]> ReadMusicAsync(string path, string directory, long bankLength, CancellationToken token)
+    internal static (string Mount, List<(string Name, long Length)> Entries, uint[] Ids)
+        ReadMusicIndex(FileStream pak, long? bankLength)
     {
-        await using var pak = File.OpenRead(path);
         if (pak.Length < FooterSize) throw new InvalidDataException("Truncated Pak footer.");
         pak.Position = pak.Length - FooterSize;
         using var footer = new BinaryReader(pak, Encoding.ASCII, true);
@@ -33,7 +33,7 @@ internal static partial class PakV3
         RequireString(index, mount);
         int count = index.ReadInt32();
         if (count is < 1 or > MaxEntries) throw new InvalidDataException("Invalid music Pak entry count.");
-        var entries = new List<(string Name, string File, long Length)>();
+        var entries = new List<(string Name, long Length)>();
         var ids = new HashSet<uint>();
         long offset = 0;
         bool bank = false;
@@ -51,17 +51,24 @@ internal static partial class PakV3
             if (index.ReadByte() != 0 || index.ReadInt32() != 0)
                 throw new InvalidDataException("Unsupported Pak flags.");
             string relative = mediaRoot ? "Media/" + name : name;
-            if (relative == "Event/mus.bnk" && !bank && dataSize == bankLength)
+            if (relative == "Event/mus.bnk" && !bank && (bankLength == null || dataSize == bankLength))
                 bank = true;
             else if (relative.Length <= 10 || !uint.TryParse(relative.AsSpan(6, relative.Length - 10), out uint id) ||
                 id == 0 || relative != $"Media/{id}.wem" || !ids.Add(id))
                 throw new InvalidDataException($"Unexpected, duplicate or incompatible Pak entry: {name}.");
-            entries.Add((name, Path.Combine(directory, Path.GetFileName(name)), dataSize));
+            entries.Add((name, dataSize));
             offset += HeaderSize + dataSize;
         }
         if (ids.Count == 0 || offset != start || index.BaseStream.Position != size)
             throw new InvalidDataException("Expected contiguous numeric WEM entries and at most one mus.bnk.");
 
+        return (mount, entries, ids.ToArray());
+    }
+
+    internal static async Task<uint[]> ReadMusicAsync(string path, string directory, long bankLength, CancellationToken token)
+    {
+        await using var pak = File.OpenRead(path);
+        var (mount, entries, ids) = ReadMusicIndex(pak, bankLength);
         var inputs = new List<Input>();
         try
         {
@@ -70,7 +77,8 @@ internal static partial class PakV3
             foreach (var entry in entries)
             {
                 pak.Position += HeaderSize;
-                var file = new FileStream(entry.File, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+                var pathInStage = Path.Combine(directory, Path.GetFileName(entry.Name));
+                var file = new FileStream(pathInStage, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
                 inputs.Add(new(entry.Name, file));
                 for (long remaining = entry.Length; remaining > 0;)
                 {
@@ -81,7 +89,7 @@ internal static partial class PakV3
                 }
             }
             await VerifyAsync(pak, mount, inputs.ToArray(), token);
-            return ids.ToArray();
+            return ids;
         }
         finally
         {

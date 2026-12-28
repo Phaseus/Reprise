@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Reprise.Core.Tests" />
+    <InternalsVisibleTo Include="Reprise.Desktop.Tests" />
     <EmbeddedResource Include="NativeVorbis-NOTICES.txt" />
   </ItemGroup>
 

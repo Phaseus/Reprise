@@ -65,13 +65,14 @@ success. Reports may contain personal paths.
   per target, an isolated segment with a single track, source and clip,
   two ordered marker candidates and a valid timing proposal. It rejects
   shared references, embedded targets, prefetch, unknown codec plug-ins
-  and clip automation in bank-only operations. The single-file conversion
+  and unknown clip automation. [Supported pairs](replacement-simulation.md#paired-clip-normalization)
+  can reset clip offsets, trims, entry and exit cues and fades. The single-file conversion
   path can flatten [verified clip envelopes](omega-strikers.md#clip-automation-in-the-14-additional-single-song-playlists)
   with fixed-width float32 edits. Reference checks are local to this bank.
 - Pairs additionally require the [validated two-item sequence](replacement-simulation.md#repeating-the-full-song-across-two-segments)
   with the original loop counts and transition rule. Use the original as
   input again to switch modes.
-- The [timing model](replacement-simulation.md) adds the source duration
+- For ordinary full-span clips the [timing model](replacement-simulation.md) adds the source duration
   difference to the segment duration and final marker position. All three
   values are little-endian 64-bit floating-point milliseconds. The clip
   duration starts 36 bytes into its record. The parser records the segment

@@ -64,15 +64,7 @@ internal static class BankPatchPlan
             var playlist = music.Nodes.Single(n => n.Id == segment.ParentId);
             CheckParent(music, playlist);
             var rule = playlist.Rules.Single();
-            var entry = segment.Timing!.Markers[0];
-            var clip = bank.Clips.Single(c => c.TrackId == part.TrackId);
             var start = part.Proposed!.EntryMs;
-            // AkTrackSrcInfo stores play-at and signed trims immediately before duration.
-            edits.Add(new(BankField.ClipPlayAtMs, part.TrackId, null, clip.Offset + 12, clip.PlayAtMs, 0));
-            edits.Add(new(BankField.BeginTrimMs, part.TrackId, null, clip.Offset + 20, clip.BeginTrimMs, 0));
-            edits.Add(new(BankField.EndTrimMs, part.TrackId, null, clip.Offset + 28, clip.EndTrimMs, 0));
-            edits.Add(new(BankField.EntryPositionMs, segment.Id, entry.Id, entry.Offset + MarkerPositionOffset,
-                entry.PositionMs, start));
             // Preserve the switch's incoming rule. Suppress pre-entry on the playlist transition only.
             if (start > 0)
                 edits.Add(new(BankField.PlayPreEntry, playlist.Id, null, rule.PreEntryOffset, 1, 0));
@@ -124,9 +116,20 @@ internal static class BankPatchPlan
         var timing = segment.Timing!;
         var marker = timing.Markers[^1];
         CheckParent(music, segment);
+        if (singleFileLoop || part.NormalizePairClip)
+        {
+            var entry = timing.Markers[0];
+            var start = proposed.EntryMs;
+            // AkTrackSrcInfo stores play-at and signed trims immediately before duration.
+            edits.Add(new(BankField.ClipPlayAtMs, part.TrackId, null, clip.Offset + 12, clip.PlayAtMs, 0));
+            edits.Add(new(BankField.BeginTrimMs, part.TrackId, null, clip.Offset + 20, clip.BeginTrimMs, 0));
+            edits.Add(new(BankField.EndTrimMs, part.TrackId, null, clip.Offset + 28, clip.EndTrimMs, 0));
+            edits.Add(new(BankField.EntryPositionMs, segment.Id, entry.Id, entry.Offset + MarkerPositionOffset,
+                entry.PositionMs, start));
+        }
         if (track.Automations.Count != 0)
         {
-            if (!singleFileLoop || !IntroPlaylist.SupportedAutomation(track.Automations))
+            if (!part.NormalizePairClip && (!singleFileLoop || !IntroPlaylist.SupportedAutomation(track.Automations)))
                 throw new InvalidDataException($"Track {track.Id} has clip automation. Choose a supported custom single-file loop.");
             // v145 fade envelopes use linear unity (1), volume automation uses zero for unity.
             // Flat curves keep the original shape records and interpolation codes in place.

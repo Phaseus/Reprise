@@ -40,7 +40,10 @@ public partial class MainWindow : Window
         GamePicker.SelectionChanged += async (_, _) =>
         {
             if (!updating && GamePicker.SelectedItem is GameSettings game && game != Model.Game)
+            {
                 await Model.SelectGameAsync(game);
+                if (ProjectsPage.IsVisible) await Model.RefreshProjectsAsync();
+            }
         };
         Library.SelectionChanged += async (_, _) =>
         {
@@ -78,6 +81,7 @@ public partial class MainWindow : Window
         {
             timer.Start();
             Model.Initialize();
+            _ = Model.CheckForUpdatesAsync();
             if (Model.IsFirstLaunch) await OfferTutorialAsync();
         };
         Closing += async (_, e) =>
@@ -166,25 +170,44 @@ public partial class MainWindow : Window
                     AppFolders.FirstFolder(Model.ExportDirectory, AppFolders.Output)),
                 FileTypeFilter = [new("Audio mods") { Patterns = ["*.reprise", "*.pak"] }]
             });
-            if (files.FirstOrDefault()?.TryGetLocalPath() is string path) await LoadImport(path);
+            if (files.FirstOrDefault()?.TryGetLocalPath() is string path)
+            {
+                if (ProjectsPage.IsVisible) await OpenProjectAsync(path);
+                else await LoadImport(path);
+            }
         }
         catch (Exception ex) { Model.Status = ex.Message; }
     }
 
-    private Task<bool> ConfirmImport(string titles)
+    private async void Revert(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        var cancel = new Button { Content = "Keep current edits", IsCancel = true };
-        var replace = new Button { Content = "Replace edits" };
+        if (!Model.CanRevert || Model.Selected is not { } item) return;
+        string action = Model.RevertLabel.TrimEnd('…');
+        string scope = item.IntroId == null ? item.Title : $"{item.Title} (including any set edits stored with this theme)";
+        if (await ConfirmEdits(action, "This removes the replacement, loops and fades for the selection below. Other library entries and saved files stay unchanged.", scope)
+            && Model.Selected == item)
+            await Model.RevertAsync();
+    }
+
+    private Task<bool> ConfirmImport(string titles, bool switching = false) =>
+        ConfirmEdits(switching ? "Discard changes" : "Replace edits", switching
+            ? "This will discard unsaved changes for the current game. Choose Keep current edits to save a copy first."
+            : "Opening this mod replaces current edits for these songs.", titles);
+
+    private Task<bool> ConfirmEdits(string action, string message, string titles, string cancelText = "Keep current edits")
+    {
+        var cancel = new Button { Content = cancelText, IsCancel = true };
+        var replace = new Button { Content = action };
         var dialog = new Window
         {
-            Title = "Replace current edits?", Width = 440, SizeToContent = SizeToContent.Height,
+            Title = action + "?", Width = 440, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel
             {
                 Margin = new Avalonia.Thickness(20), Spacing = 14,
                 Children =
                 {
-                    new TextBlock { Text = "Opening this mod replaces unsaved edits for these songs.", TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                     new ScrollViewer { MaxHeight = 250, Content = new TextBlock { Text = titles, TextWrapping = Avalonia.Media.TextWrapping.Wrap } },
                     new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10, Children = { cancel, replace } }
                 }
@@ -200,18 +223,119 @@ public partial class MainWindow : Window
         if (Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".ogg" or ".wav")
             return Model.ImportAsync(path);
         if (Path.GetExtension(path).ToLowerInvariant() is ".pak" or ".reprise")
-            return Model.ImportModAsync(path, ConfirmImport);
+            return Model.ImportModAsync(path, titles => ConfirmImport(titles));
         Model.Status = "Drop a WAV, MP3, Ogg Vorbis, Pak or Reprise project file.";
         return Task.CompletedTask;
     }
 
-    private void SelectSection()
+    private async void RefreshProjects(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await Model.RefreshProjectsAsync();
+
+    private async void ShowProjectFiles(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: ProjectFile project }) return;
+        using var cancellation = new CancellationTokenSource();
+        var token = cancellation.Token;
+        var summary = new TextBlock { Text = "Reading file list…", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var files = new ListBox();
+        var close = new Button { Content = "Close", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };
+        Grid.SetRow(files, 1);
+        Grid.SetRow(close, 2);
+        var dialog = new Window
+        {
+            Title = Path.GetFileName(project.FilePath), Width = 560, Height = 440,
+            MinWidth = 340, MinHeight = 240, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new Grid
+            {
+                Margin = new(20), RowDefinitions = new("Auto,*,Auto"), RowSpacing = 14,
+                Children = { summary, files, close }
+            }
+        };
+        close.Click += (_, _) => dialog.Close();
+        dialog.KeyDown += (_, key) => { if (key.Key == Key.Escape) dialog.Close(); };
+        dialog.Opened += async (_, _) =>
+        {
+            try
+            {
+                var rows = await Model.ProjectFilesAsync(project, token);
+                if (token.IsCancellationRequested) return;
+                summary.Text = project.IsArchive
+                    ? $"Files in Pak ({rows.Length})" : $"Audio files targeted by saved edits ({rows.Length})";
+                files.ItemsSource = rows;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) { summary.Text = $"Could not list files. {ex.Message}"; }
+        };
+        await dialog.ShowDialog(this);
+        cancellation.Cancel();
+    }
+
+    private async void SwitchProject(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: ProjectFile project }) await OpenProjectAsync(project.FilePath);
+    }
+
+    private async Task OpenProjectAsync(string path)
+    {
+        if (await Model.ImportModAsync(path, titles => ConfirmImport(titles, switching: true), switchProject: true))
+            Sections.SelectedIndex = 0;
+    }
+
+    private async void NewProject(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (await Model.NewProjectAsync(() => ConfirmImport("", switching: true)))
+            Sections.SelectedIndex = 0;
+    }
+
+    private async void SaveProject(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await SaveProjectAsync(Model.SaveTarget);
+
+    private async void SaveProjectAs(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await SaveProjectAsync(null);
+
+    private async Task SaveProjectAsync(string? target)
+    {
+        if (!Model.CanExport) return;
+        try
+        {
+            string name = Model.ProjectTitle;
+            if (target == null)
+            {
+                var dialog = new ExportDialog(Model.ExportDirectory,
+                    Model.SaveTarget == null ? Model.SuggestedModName : name, projectOnly: true);
+                if (await dialog.ShowDialog<string?>(this) is not { } chosen) return;
+                name = chosen;
+                target = ModProject.ExistingProject(Model.ExportDirectory, name);
+                if (target != null && !await ConfirmEdits("Overwrite project",
+                    "Replace the saved project below with your current edits? The previous version will be lost. Any exported Pak stays unchanged.",
+                    target, "Cancel")) return;
+            }
+            if (!await Model.SaveProjectAsync(name, target)) return;
+            string saved = Model.Status;
+            await Model.RefreshProjectsAsync();
+            if (Model.ProjectMessage == "") Model.Status = saved;
+        }
+        catch (Exception ex)
+        {
+            Model.Status = ex.Message;
+            await ExportDialog.ShowResultAsync(this, null, $"{ex.Message}\n\nYour edits are still open.", [], projectOnly: true);
+        }
+    }
+
+    private async void SelectSection()
     {
         bool editing = Sections.SelectedIndex == 1;
-        LibraryPage.IsVisible = !editing;
+        LibraryPage.IsVisible = Sections.SelectedIndex == 0;
         ConfigPage.IsVisible = editing;
-        if (!editing) return;
+        ProjectsPage.IsVisible = Sections.SelectedIndex == 2;
+        if (LibraryPage.IsVisible) return;
         if (Model.Playing) Model.TogglePlay();
+        if (ProjectsPage.IsVisible)
+        {
+            await Model.RefreshProjectsAsync();
+            return;
+        }
+        if (!editing) return;
         if (ConfigPage.Content is ProfileEditor existing &&
             (existing.Busy || (profileGame == Model.Game && profileLibrary == Model.LibraryTracks) || existing.HasChanges))
             return;
@@ -240,7 +364,11 @@ public partial class MainWindow : Window
         var dialog = new GameDialog(previous, Model.Games.ToArray());
         if (await dialog.ShowDialog<GameSettings?>(this) is { } game)
         {
-            try { await Model.SaveGameAsync(game, previous); }
+            try
+            {
+                await Model.SaveGameAsync(game, previous);
+                if (ProjectsPage.IsVisible) await Model.RefreshProjectsAsync();
+            }
             catch (Exception ex) { Model.Status = ex.Message; }
         }
     }
@@ -324,7 +452,7 @@ public partial class MainWindow : Window
             var selected = items.Where(item => dialog.SelectedSongs.Contains(item.Edit)).ToArray();
             if (await Model.ExportAsync(name, dialog.SelectedSongs) is { } output)
                 await ExportDialog.ShowResultAsync(this, output,
-                    $"Saved one Pak and a private .reprise project. Songs included ({selected.Length})", selected);
+                    $"Private project saved at {ModProject.CompanionPath(output)}\n\nPak with {selected.Length} song(s)", selected);
         }
         catch (Exception ex)
         {

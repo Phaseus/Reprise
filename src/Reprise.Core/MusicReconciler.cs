@@ -3,7 +3,10 @@ using System.Security.Cryptography;
 namespace Reprise.Core;
 
 public sealed record MusicOption(uint Id, string Package, string Sha256, double DurationMs, uint? LinkedId, bool UsesBankEdits,
-    long? ReturnFrame = null);
+    long? ReturnFrame = null)
+{
+    public bool RepeatFullSong { get; init; }
+}
 
 /// <summary>Owns verified, temporary copies of the input media until the user finishes choosing tracks.</summary>
 public sealed class MusicReconciler : IDisposable
@@ -84,7 +87,7 @@ public sealed class MusicReconciler : IDisposable
 
         var changes = new List<BankEdit>();
         var remaining = ids.ToHashSet();
-        async Task Add(uint id, uint? linked, BankEdit[] edits, long? returnFrame = null)
+        async Task Add(uint id, uint? linked, BankEdit[] edits, long? returnFrame = null, bool repeatFull = false)
         {
             string path = Path.Combine(directory, $"{id}.wem");
             await using var input = File.OpenRead(path);
@@ -94,7 +97,7 @@ public sealed class MusicReconciler : IDisposable
             if (usesBank && copy?.MediaAnalysis?.Comparisons.Count(c =>
                 c.SourceId == id && c.Status == MediaStatus.Matched) != 1)
                 throw new InvalidDataException($"Bank timing or size does not match {id}.wem.");
-            var option = new MusicOption(id, package, digest, info.DurationMs, linked, usesBank, returnFrame);
+            var option = new MusicOption(id, package, digest, info.DurationMs, linked, usesBank, returnFrame) { RepeatFullSong = repeatFull };
             sources.Add(new(option, path, edits));
             remaining.Remove(id);
         }
@@ -107,10 +110,24 @@ public sealed class MusicReconciler : IDisposable
         }
 
         // A changed group loop belongs to both playlist entries. Never apply it to an unrelated theme.
-        foreach (var node in copy.Music!.Nodes.Where(n => n.Playlist is [{ Loop: 0 }, _, _]))
+        foreach (var node in copy.Music!.Nodes.Where(n => n.Playlist.Count == 3))
         {
             var before = baseline.Music!.Nodes.SingleOrDefault(n => n.Id == node.Id);
             if (before?.Playlist is not [{ Loop: 1 }, var opening, var theme]) continue;
+            bool full = node.Playlist[0].Loop == 0;
+            // A removed trim or flattened fade also needs both media even when the playlist loop is unchanged.
+            // This only selects a candidate. VerifyBytesAsync still checks every byte.
+            bool HasNormalizedClip(MusicRoute route)
+            {
+                if (!remaining.Contains(route.SourceId) ||
+                    (route.SegmentId != opening.SegmentId && route.SegmentId != theme.SegmentId)) return false;
+                if (baseline.Clips.Any(c => c.TrackId == route.TrackId && c.EndTrimMs != 0) &&
+                    copy.Clips.Any(c => c.TrackId == route.TrackId && c.EndTrimMs == 0)) return true;
+                return copy.Music.Tracks.Any(t => t.Id == route.TrackId &&
+                    t.Automations.Any(c => c.Type == 4 && c.Points.Count == 3 && c.Points.All(p => p.Value == 1)));
+            }
+            if (!full && !baseline.Music.Routes.Any(HasNormalizedClip))
+                continue;
             uint Find(uint segment)
             {
                 var routes = baseline.Music.Routes.Where(r => r.SegmentId == segment && remaining.Contains(r.SourceId)).ToArray();
@@ -125,10 +142,10 @@ public sealed class MusicReconciler : IDisposable
             var audio = new ReplacementMetadata("Vorbis", first.Channels, (int)first.SampleRateHz,
                 (long)first.SampleCount + last.SampleCount, "Encoded WEM frames");
             var plan = ReplacementSimulator.Preview(baseline, b, a, new(directory, null, audio, null), first.SampleCount);
-            var edits = BankPatchPlan.Create(baseline, plan, true, sizes);
+            var edits = BankPatchPlan.Create(baseline, plan, full, sizes);
             changes.AddRange(edits);
-            await Add(a, b, edits);
-            await Add(b, a, []);
+            await Add(a, b, edits, repeatFull: full);
+            await Add(b, a, [], repeatFull: full);
         }
         foreach (uint id in remaining.ToArray())
         {
@@ -182,7 +199,7 @@ public sealed class MusicReconciler : IDisposable
         }
         foreach (var item in selected)
             if (item.Option.LinkedId is uint partner && !selected.Any(s => s.Option.Id == partner && s.Option.Package == item.Option.Package))
-                throw new InvalidDataException($"Keep {item.Option.Id}.wem and {partner}.wem together for full-song repeat.");
+                throw new InvalidDataException($"Keep {item.Option.Id}.wem and {partner}.wem together to preserve paired timing.");
 
         var edits = Ordered(selected.SelectMany(s => s.Edits));
         string temp = Path.Combine(Path.GetDirectoryName(output)!, $".reprise-{Guid.NewGuid():N}.tmp");

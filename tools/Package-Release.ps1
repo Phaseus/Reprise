@@ -1,11 +1,30 @@
 param(
     [ValidateSet('All', 'Windows', 'Linux')]
     [string]$Target = 'All',
-    [string]$Profile = "$PSScriptRoot/../Config/Omega Strikers/OmegaStrikers.Community.json"
+    [string]$Profile = "$PSScriptRoot/../Config/Omega Strikers/OmegaStrikers.Community.json",
+    [string]$Version,
+    [string]$OutputDirectory = "$PSScriptRoot/../artifacts"
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
+$project = "$root/src/Reprise.Desktop/Reprise.Desktop.csproj"
+# The checker compares three numeric assembly version components.
+$promptForVersion = !$PSBoundParameters.ContainsKey('Version')
+do {
+    if ($promptForVersion) {
+        $answer = Read-Host 'Release version (e.g. 1.2.0)'
+        if ($null -eq $answer) { throw 'No input available. Specify -Version to package a release.' }
+        $Version = $answer.Trim()
+    }
+    if ($Version -cmatch '\A(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\z' -and
+        !($Version.Split('.') | Where-Object { [int]$_ -gt 65534 })) {
+        break
+    }
+    $message = 'Use major.minor.patch (for example 1.2.0), with each number between 0 and 65534.'
+    if (!$promptForVersion) { throw $message }
+    Write-Warning $message
+} while ($true)
 $config = 'Config/Omega Strikers/OmegaStrikers.Community.json'
 $notices = "$root/src/Reprise.Core/NativeVorbis-NOTICES.txt"
 $profilePath = (Resolve-Path -LiteralPath $Profile).Path
@@ -81,15 +100,15 @@ function New-WindowsArchive($archive, $bundle) {
 }
 
 $packages = [ordered]@{}
-if ($Target -ne 'Linux') { $packages['win-x64'] = 'Reprise-win-x64.zip' }
+if ($Target -ne 'Linux') { $packages['win-x64'] = "Reprise-v$Version-win-x64.zip" }
 if ($Target -ne 'Windows') {
     if (-not ('System.Formats.Tar.TarWriter' -as [type])) {
         throw 'Use PowerShell 7.3 or later (pwsh) to package Linux, or select -Target Windows.'
     }
-    $packages['linux-x64'] = 'Reprise-linux-x64.tar.gz'
+    $packages['linux-x64'] = "Reprise-v$Version-linux-x64.tar.gz"
 }
 
-$artifacts = Join-Path $root 'artifacts'
+$artifacts = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 foreach ($name in $packages.Values) {
     if (Test-Path -LiteralPath "$artifacts/$name") {
         throw "Move the previous release before packaging again: $artifacts/$name"
@@ -102,9 +121,12 @@ try {
     foreach ($rid in $packages.Keys) {
         $publish = Join-Path $work $rid
         $archive = Join-Path $work $packages[$rid]
-        dotnet publish "$root/src/Reprise.Desktop" -c Release -r $rid --self-contained true `
+        dotnet publish $project -c Release -r $rid --self-contained true "-p:Version=$Version" `
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o $publish
         if ($LASTEXITCODE) { throw "Desktop publish failed for $rid." }
+        $assembly = "$root/src/Reprise.Desktop/bin/Release/net10.0/$rid/Reprise.Desktop.dll"
+        $actual = [Reflection.AssemblyName]::GetAssemblyName($assembly).Version.ToString(3)
+        if ($actual -ne $Version) { throw "Expected Reprise $Version for $rid but built $actual." }
 
         # Only include the runtime bundle, selected catalog and notices. Never copy local settings or mods.
         if ($rid -eq 'win-x64') { New-WindowsArchive $archive "$publish/Reprise.Desktop.exe" }

@@ -8,9 +8,10 @@ namespace Reprise.Desktop;
 
 internal sealed class ExportDialog : Window
 {
-    internal static Task ShowResultAsync(Window owner, string? output, string message, IEnumerable<ExportItem> songs)
+    internal static Task ShowResultAsync(Window owner, string? output, string message, IEnumerable<ExportItem> songs,
+        bool projectOnly = false)
     {
-        var heading = output == null ? "Export failed" : "Export complete";
+        var heading = projectOnly ? "Could not save project" : output == null ? "Export failed" : "Export complete";
         var close = new Button { Content = "Close", IsDefault = true, IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right };
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(new SelectableTextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
@@ -42,9 +43,10 @@ internal sealed class ExportDialog : Window
 
     public SongEdit[] SelectedSongs { get; private set; } = [];
 
-    public ExportDialog(string directory, string suggestion, bool combined = false, IReadOnlyList<ExportItem>? items = null)
+    public ExportDialog(string directory, string suggestion, bool combined = false, IReadOnlyList<ExportItem>? items = null,
+        bool projectOnly = false)
     {
-        Title = items == null ? "Export mod" : "Confirm export";
+        Title = projectOnly ? "Save project as" : items == null ? "Export mod" : "Confirm export";
         Width = items == null ? 510 : 650;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
@@ -52,7 +54,7 @@ internal sealed class ExportDialog : Window
         var name = new TextBox { Text = suggestion, MaxLength = 100 };
         var error = new TextBlock { Foreground = Brush.Parse("#FFA8AC"), TextWrapping = TextWrapping.Wrap };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
-        var export = new Button { Content = items == null ? "Export mod" : "Confirm export", Classes = { "primary" }, IsDefault = true };
+        var export = new Button { Content = projectOnly ? "Save project" : Title, Classes = { "primary" }, IsDefault = true };
         var review = new StackPanel { Spacing = 8, IsVisible = items != null };
         if (items != null)
         {
@@ -92,9 +94,11 @@ internal sealed class ExportDialog : Window
             Children =
             {
                 review,
-                new TextBlock { Text = "Mod name", FontSize = 18, FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = projectOnly ? "Project name" : "Mod name", FontSize = 18, FontWeight = FontWeight.SemiBold },
                 name,
-                new TextBlock { Text = combined ? $"Save one combined Pak in {directory}" : $"Save one Pak and a private .reprise project in {directory}. The project includes full source audio for selected songs. Share only the Pak.",
+                new TextBlock { Text = combined ? $"Save one combined Pak in {directory}" :
+                    projectOnly ? $"Save all edited songs and full source audio in a new private .reprise file in {GameFolders.Projects(directory)}. No Pak will be created." :
+                    $"Save one Pak in {directory} and a private .reprise file in {GameFolders.Projects(directory)}. Projects include full source audio. Share only the Pak.",
                     Classes = { "hint" }, TextWrapping = TextWrapping.Wrap },
                 error,
                 new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
@@ -108,11 +112,18 @@ internal sealed class ExportDialog : Window
             try
             {
                 string value = name.Text?.Trim() ?? "";
+                if (projectOnly)
+                {
+                    if (ModProject.ExistingProject(directory, value) == null)
+                        ModProject.NewPath(directory, value);
+                    Close(value);
+                    return;
+                }
                 var paths = OmegaStrikersPackage.ModPaths(directory, value);
                 if (items != null)
                 {
                     ModProject.ValidateSet(SelectedSongs);
-                    if (Path.Exists(Path.ChangeExtension(paths.Package, ".reprise")))
+                    if (Path.Exists(ModProject.CompanionPath(paths.Package)) || Path.Exists(Path.ChangeExtension(paths.Package, ".reprise")))
                         throw new IOException("A project with this name exists. Choose another name.");
                 }
                 Close(value);

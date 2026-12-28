@@ -12,15 +12,17 @@ public static class OmegaStrikersPackage
     internal const string OriginalSha256 = "E9B18FC6D15173AFEF6859190C460BCF95C6C75C1A6E4E7097C6C20CEE101A01";
     internal const string Mount = "../../../OmegaStrikers/Content/WwiseAudio/";
 
+    /// <summary>Lists indexed paths relative to WwiseAudio without extracting or validating payloads.</summary>
+    public static string[] ListFiles(string path)
+    {
+        using var pak = File.OpenRead(path);
+        var (mount, entries, _) = PakV3.ReadMusicIndex(pak, null);
+        return entries.Select(entry => mount[Mount.Length..] + entry.Name).ToArray();
+    }
+
     public static (string Folder, string Package) ModPaths(string gameDirectory, string modName)
     {
-        string name = modName.Trim();
-        string device = name.Split('.')[0].TrimEnd().ToUpperInvariant();
-        if (name.Length is 0 or > 100 || name.EndsWith('.') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-            name.IndexOfAny(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) >= 0 ||
-            device is "CON" or "PRN" or "AUX" or "NUL" ||
-            device.Length == 4 && (device[..3] is "COM" or "LPT") && "123456789¹²³".Contains(device[3]))
-            throw new InvalidDataException("Choose a valid Windows mod name of 1–100 characters without a path.");
+        string name = GameFolders.OutputName(modName);
 
         string folder = Path.Combine(gameDirectory, name);
         string package = Path.Combine(gameDirectory, $"OmegaStrikers-Windows_{name}_P.pak");

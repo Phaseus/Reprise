@@ -5,8 +5,12 @@ Reprise is an independent, open-source project aimed at making music replacement
 accessible while preserving looping and interactive playback. Phase 8 adds
 **Reprise Desktop** for Windows x64. Browse tracks by title or ID, audition
 replacement audio, edit loops and export selected songs as one Omega Strikers
-Pak. **Open mod** restores edits from the companion `.reprise` project or
-recovers encoded audio from a compatible Pak. Keep projects private because
+Pak. Use **Save** to update the open project or name an untitled draft.
+Use **Projects** to save under another name, start fresh or
+switch between saved projects. Each **Reprise Project** and **Unreal Archive**
+shows its own file size. **Import** starts a new, unsaved project from
+the archive's audio. **Open mod** merges songs from a project
+or compatible Pak into the current workspace. Keep projects private because
 they contain full audio sources. Installation remains manual.
 
 ## Before You Begin
@@ -19,9 +23,26 @@ supported MP3, Ogg Vorbis and WAV replacements before encoding. Windows
 also needs [wav2wem](https://github.com/pas2k/wav2wem) or Wwise Authoring.
 Linux uses the built-in experimental WEM writer with FFmpeg's libvorbis encoder.
 
+## Checking for updates
+
+Reprise checks GitHub for the latest stable release when the desktop app opens.
+If a newer version is available, select **Update available** beside Help.
+Use **Help → Check for Updates** to check again or see connection errors.
+Offline startup stays quiet.
+
+Open **Update available** to read GitHub release notes for each stable
+version newer than yours, newest first. Notes load as plain text when the
+dialog opens. **View releases** includes screenshots, links and the full
+history if some notes cannot be loaded.
+
+**Download update** opens the matching Windows x64 or Linux x64 archive in
+your browser. If no package matches, use [View releases](https://github.com/Phaseus/Reprise/releases).
+Extract the archive into a new folder. Keep the old folder until you have
+verified your settings and projects. Reprise does not install or migrate files automatically.
+
 ## Windows x64 release
 
-Extract `Reprise-win-x64.zip` into a writable folder and run `Reprise.exe`.
+Extract `Reprise-v1.2.0-win-x64.zip` into a writable folder and run `Reprise.exe`.
 Start the optional tutorial or skip it and use **Help → Interactive tutorial**
 later. In **Add game**, choose a matching profile or leave **Generic**
 selected and choose your extracted audio directory. The ZIP includes the
@@ -31,7 +52,7 @@ external audio tools are separate.
 
 ## Experimental Linux x64 release
 
-Extract `Reprise-linux-x64.tar.gz` into a writable folder on a Linux
+Extract `Reprise-v1.2.0-linux-x64.tar.gz` into a writable folder on a Linux
 filesystem and launch `./Reprise`. The archive includes .NET, the same
 profile and an empty `Output` folder. It targets glibc-based Linux x64
 with a graphical desktop. Avalonia uses system X11 libraries. On Ubuntu
@@ -108,7 +129,9 @@ intro** to try experimental single-WEM looping. Choose whether to repeat
 A–B or include the opening on each pass. Existing pairs also support
 both choices. Choose **Game loop** to restore paired preset timing.
 Reprise scans `Config` and its game subfolders for presets. Name each mod
-when exporting to `Output/<game>`. These folders live in the solution root
+when exporting to `Output/<game>`. Reprise saves private `.reprise` files
+under `Output/<game>/Projects` and still finds older projects beside their
+Paks. These folders live in the solution root
 during development and beside the executable in standalone copies. See the
 [desktop guide](docs/desktop.md) for tool paths, output and limitations.
 
@@ -118,6 +141,14 @@ each conflicting WEM. See [compatibility and usage](docs/desktop.md#mod-reconcil
 
 ## Package desktop releases
 
+Pass the numeric version with `-Version` (for example, `1.2.3`). This sets
+the application version and names both archives. Use a GitHub tag like
+`v1.2.3` so older checkers can find the downloads. The current checker
+also accepts numeric tags like `1.2.3`. If you omit `-Version`, both packaging scripts
+prompt for a version and let you retry invalid entries. For unattended
+builds, always pass `-Version`. To override the version for a local build without packaging, run
+`dotnet build src/Reprise.Desktop -c Release -p:Version=1.2.0`.
+
 Use PowerShell 7.3 or later for Linux packaging. You can build both
 archives on Windows without WSL. The first publish may need NuGet access
 for the target runtime packs. Supply the local community catalog at
@@ -126,12 +157,13 @@ for the target runtime packs. Supply the local community catalog at
 `Config/Omega Strikers/OmegaStrikers.json`. From the repository root, run
 
 ```powershell
-./tools/Package-Release.ps1
+./tools/Package-Release.ps1 -Version 1.2.0
 ```
 
 The script verifies the archive contents and prints SHA-256 hashes for
-`artifacts/Reprise-win-x64.zip` and `artifacts/Reprise-linux-x64.tar.gz`.
-Move existing archives before rebuilding. To build just one, use
+`artifacts/Reprise-v1.2.0-win-x64.zip` and `artifacts/Reprise-v1.2.0-linux-x64.tar.gz`.
+Existing files are protected. Use `-OutputDirectory ./artifacts/v1.2.0`
+to build in a separate folder. To build just one, use
 `-Target Windows` or `-Target Linux`. The original `./tools/Package-Windows.ps1`
 command still builds only the Windows ZIP.
 

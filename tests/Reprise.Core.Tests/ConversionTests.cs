@@ -25,7 +25,8 @@ public sealed class ConversionTests : IDisposable
 
     private ModSettings Settings => new(request.BankPath, root.FullName, "", "", "");
     private string Package => Path.Combine(root.FullName, "mix.pak");
-    private string Project => Path.ChangeExtension(Package, ".reprise");
+    private string Project => Path.Combine(root.FullName, "Projects", "mix.reprise");
+    private string Legacy => Path.ChangeExtension(Package, ".reprise");
     private string BankHash => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(request.BankPath)));
     private SongEdit Single(uint id) => new(id, null, request.ReplacementPath, 0, [], false, default);
 
@@ -70,7 +71,8 @@ public sealed class ConversionTests : IDisposable
         await ModBatch.ExportAsync(Settings, [Single(57), Single(58)], Package, null, default, hash, tools);
         using var session = await MusicReconciler.OpenAsync(request.BankPath, [Package], hash, default, importing: true);
         Assert.Equal([57u, 58u], session.Options.Select(o => o.Id));
-        Assert.Empty(root.GetDirectories());
+        Assert.Equal("Projects", Assert.Single(root.GetDirectories()).Name);
+        Assert.False(File.Exists(Legacy));
         Assert.Equal(hash, BankHash);
         Assert.True(File.Exists(Project));
         await Assert.ThrowsAsync<IOException>(() =>
@@ -78,7 +80,7 @@ public sealed class ConversionTests : IDisposable
     }
 
     [Fact]
-    public async Task ProjectRestoresUntrimmedSourceAndEveryLoopWithMatchingPak()
+    public async Task ProjectRestoresFullSourcesButSameNamedPakAlwaysRequiresItsOwnDecoder()
     {
         var edit = Single(58) with
         {
@@ -89,7 +91,7 @@ public sealed class ConversionTests : IDisposable
         await ModBatch.ExportAsync(Settings, [edit], Package, null, default, BankHash, tools);
         LibraryTrack[] library = [new(58, "Theme", null, request.BankPath, null, 57, 100, true, null)];
         string source;
-        using (var mod = await OpenedMod.OpenAsync(Settings, Package, library, default, BankHash))
+        using (var mod = await OpenedMod.OpenAsync(Settings, Project, library, default, BankHash))
         {
             Assert.False(mod.Recovered);
             var restored = Assert.Single(mod.Songs);
@@ -100,6 +102,21 @@ public sealed class ConversionTests : IDisposable
             Assert.Equal(File.ReadAllBytes(request.ReplacementPath), File.ReadAllBytes(source));
         }
         Assert.False(File.Exists(source));
+        async Task CheckArchiveAsync()
+        {
+            var error = await Assert.ThrowsAsync<IOException>(() =>
+                OpenedMod.OpenAsync(Settings, Package, library, default, BankHash));
+            Assert.Contains("vgmstream-cli", error.Message);
+        }
+        await CheckArchiveAsync();
+        File.Move(Project, Legacy);
+        await CheckArchiveAsync();
+        using (var old = await OpenedMod.OpenAsync(Settings, Legacy, library, default, BankHash))
+        {
+            Assert.False(old.Recovered);
+            Assert.Equal(edit.Loops, Assert.Single(old.Songs).Loops);
+        }
+        File.Move(Legacy, Project);
         File.AppendAllText(Package, "changed");
         await Assert.ThrowsAsync<InvalidDataException>(() => OpenedMod.OpenAsync(Settings, Package, library, default, BankHash));
         using var standalone = await OpenedMod.OpenAsync(Settings, Project, library, default, BankHash);
@@ -109,10 +126,99 @@ public sealed class ConversionTests : IDisposable
     [Fact]
     public async Task ThemeOnlyProjectKeepsProfileIntroUntouched()
     {
-        await ModProject.WriteAsync(Project, BankHash, BankHash, [Single(58)], default);
+        await ModProject.WriteAsync(Legacy, BankHash, BankHash, [Single(58)], default);
         LibraryTrack[] library = [new(58, "Theme", null, request.BankPath, null, 57, 100, true, null)];
-        using var mod = await OpenedMod.OpenAsync(Settings, Project, library, default, BankHash);
+        using var mod = await OpenedMod.OpenAsync(Settings, Legacy, library, default, BankHash);
         Assert.Null(Assert.Single(mod.Songs).IntroId);
+    }
+
+    [Fact]
+    public async Task SaveDraftRoundTripsWithoutEncoderOrPakAndNeverOverwrites()
+    {
+        var original = File.ReadAllBytes(request.ReplacementPath);
+        var edit = Single(58) with
+        {
+            Selection = 1, Loops = [new("Try this", 4000, 48000, RepeatMode.RepeatOnce)], Fades = new(125, 35)
+        };
+        string saved = await ModProject.SaveAsync(Settings, [edit], root.FullName, "mix", default, BankHash);
+        Assert.Equal(Project, saved);
+        Assert.False(File.Exists(Package));
+        Assert.Equal(original, File.ReadAllBytes(request.ReplacementPath));
+        var bytes = File.ReadAllBytes(saved);
+        await Assert.ThrowsAsync<IOException>(() => ModProject.SaveAsync(Settings, [Single(57)], root.FullName, "mix", default, BankHash));
+        await Assert.ThrowsAsync<IOException>(() => ModBatch.ExportAsync(Settings, [Single(57)], Package, null, default, BankHash, tools));
+        Assert.Equal(bytes, File.ReadAllBytes(saved));
+        File.Delete(request.ReplacementPath);
+        LibraryTrack[] library = [new(58, "Theme", null, request.BankPath, null, null, null, true, null)];
+        using var mod = await OpenedMod.OpenAsync(Settings, saved, library, default, BankHash);
+        var restored = Assert.Single(mod.Songs);
+        Assert.Equal(original, File.ReadAllBytes(restored.AudioPath));
+        Assert.Equal(edit.Selected, restored.Selected);
+        Assert.Equal(edit.Fades, restored.Fades);
+        Assert.False(File.Exists(Package));
+    }
+
+    [Fact]
+    public async Task ExplicitOverwriteVerifiesProjectAndPreservesPakAndSources()
+    {
+        var source = File.ReadAllBytes(request.ReplacementPath);
+        File.WriteAllText(Package, "existing Pak");
+        string path = await ModProject.SaveAsync(Settings, [Single(58)], root.FullName, "mix", default, BankHash);
+        Assert.Equal(path, ModProject.ExistingProject(root.FullName, "mix"));
+        Task<string> Replace(string target, CancellationToken token = default) =>
+            ModProject.SaveToAsync(Settings, [Single(57)], target, true, token, BankHash);
+        Assert.Equal(path, await Replace(path));
+        Assert.Equal(57u, Assert.Single(await ModProject.ReadAsync(path, BankHash, null, null, default)).Id);
+        Assert.Equal(source, File.ReadAllBytes(request.ReplacementPath));
+        var saved = File.ReadAllBytes(path);
+        await Assert.ThrowsAsync<IOException>(() => Replace(Package));
+        Assert.Equal("existing Pak", File.ReadAllText(Package));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Replace(path, new(true)));
+        File.WriteAllText(request.ReplacementPath, "broken");
+        await Assert.ThrowsAsync<InvalidDataException>(() => Replace(path));
+        Assert.Equal(saved, File.ReadAllBytes(path));
+        Assert.Empty(Directory.EnumerateDirectories(Path.GetDirectoryName(path)!));
+        File.Move(path, Legacy);
+        Assert.Equal(Legacy, ModProject.ExistingProject(root.FullName, "mix"));
+    }
+
+    [Fact]
+    public async Task InvalidOrCancelledDraftPublishesNothing()
+    {
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        Task<string> Save(string name, CancellationToken token = default) =>
+            ModProject.SaveAsync(Settings, [Single(58)], root.FullName, name, token, BankHash);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Save("mix", cancel.Token));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Save("../mix"));
+        File.WriteAllText(request.ReplacementPath, "broken");
+        await Assert.ThrowsAsync<InvalidDataException>(() => Save("mix"));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(GameFolders.Projects(root.FullName)));
+        Assert.False(File.Exists(Package));
+    }
+
+    [Fact]
+    public async Task ExportAndSaveLeaveLegacyProjectAlone()
+    {
+        File.WriteAllText(Legacy, "previous project");
+        await Assert.ThrowsAsync<IOException>(() => ModBatch.ExportAsync(Settings, [Single(58)], Package, null, default, BankHash, tools));
+        await Assert.ThrowsAsync<IOException>(() => ModProject.SaveAsync(Settings, [Single(58)], root.FullName, "mix", default, BankHash));
+        Assert.Equal("previous project", File.ReadAllText(Legacy));
+        Assert.False(File.Exists(Project));
+        Assert.False(File.Exists(Package));
+    }
+
+    [Theory]
+    [InlineData("Paks")]
+    [InlineData("Original")]
+    [InlineData("Extracted")]
+    [InlineData("ReplacementAudio")]
+    public async Task DraftRejectsProtectedLocationsBeforeCreatingFolders(string folder)
+    {
+        string output = Path.Combine(root.FullName, folder, "Game");
+        await Assert.ThrowsAsync<IOException>(() =>
+            ModProject.SaveAsync(Settings, [Single(58)], output, "mix", default, BankHash));
+        Assert.False(Directory.Exists(output));
     }
 
     [Fact]
@@ -134,12 +240,12 @@ public sealed class ConversionTests : IDisposable
     [InlineData(-2)]
     public async Task DamagedProjectIsRejected(int offset)
     {
-        await ModProject.WriteAsync(Project, BankHash, BankHash, [Single(57)], default);
-        byte[] bytes = File.ReadAllBytes(Project);
+        await ModProject.WriteAsync(Legacy, BankHash, BankHash, [Single(57)], default);
+        byte[] bytes = File.ReadAllBytes(Legacy);
         if (offset == -2) bytes = bytes[..^1];
         else bytes[offset < 0 ? bytes.Length - 1 : offset] ^= 1;
-        File.WriteAllBytes(Project, bytes);
-        await Assert.ThrowsAsync<InvalidDataException>(() => ModProject.ReadAsync(Project, BankHash, null, null, default));
+        File.WriteAllBytes(Legacy, bytes);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ModProject.ReadAsync(Legacy, BankHash, null, null, default));
     }
 
     [Fact]
@@ -268,6 +374,64 @@ public sealed class ConversionTests : IDisposable
         Assert.Equal(a == 0, package.RepeatFullSong);
         Assert.Equal(split / 48d, package.IntroMs);
         Assert.Equal((b - split) / 48d, package.MainMs);
+    }
+
+    private static byte[] AutomatedPair(bool padded, uint shape = 7) =>
+        Pair(streamType: 0, memorySize: 123456, themeExit: padded ? 498 : 500,
+            padded: padded, introTrim: padded ? -0.01 : -11, envelopes: (w, id) =>
+            {
+                if (id == 57)
+                {
+                    w.Write(padded ? 1u : 0u);
+                    if (padded) Curve(w, 4, (0, 1, 9), (.099f, 1, shape), (.100125f, 0, 9));
+                    return;
+                }
+                w.Write(padded ? 2u : 1u);
+                if (padded) Curve(w, 3, (0, 0, 1), (.015f, 1, 9));
+                Curve(w, 4, (0, 1, 9), (.495f, 1, padded ? 0u : shape), (.5f, 0, 9));
+            });
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task NormalizesPairedClipWindowsAndReopensPackage(bool padded, bool full)
+    {
+        var original = AutomatedPair(padded);
+        File.WriteAllBytes(request.BankPath, original);
+        var edit = Single(58) with
+        {
+            IntroId = 57, Selection = 1,
+            Loops = [new("Custom", 12000, 36000, RepeatMode.Continuous) { RepeatFromStart = full }]
+        };
+        await ModBatch.ExportAsync(Settings, [edit], Package, null, default, BankHash, tools);
+        using var session = await MusicReconciler.OpenAsync(request.BankPath, [Package], BankHash, default, importing: true);
+        Assert.Equal(2, session.Options.Count());
+        Assert.All(session.Options, o => Assert.Equal(full, o.RepeatFullSong));
+        var conversion = await ConvertSet(request with { CustomLoop = edit.Selected, RepeatFullSong = full });
+        var copy = SoundBankInspector.InspectFile(conversion.Bank.OutputPath!, default, true);
+        Assert.False(copy.HasErrors);
+        foreach (var clip in copy.Clips)
+        {
+            Assert.Equal(0, clip.PlayAtMs);
+            Assert.Equal(0, clip.BeginTrimMs);
+            Assert.Equal(0, clip.EndTrimMs);
+            var track = copy.Music!.Tracks.Single(t => t.Id == clip.TrackId);
+            var timing = copy.Music.Nodes.Single(n => n.Id == track.ParentId).Timing!;
+            Assert.Equal(0, timing.EntryCandidateMs);
+            Assert.Equal(clip.SourceDurationMs, timing.ExitCandidateMs);
+            Assert.Equal(clip.SourceDurationMs, timing.DurationMs);
+            Assert.All(track.Automations.SelectMany(c => c.Points), point => Assert.Equal(1, point.Value));
+        }
+        Assert.Equal(original, File.ReadAllBytes(request.BankPath));
+    }
+
+    [Fact]
+    public async Task UnknownPairedFadeRefusesBeforeDecode()
+    {
+        File.WriteAllBytes(request.BankPath, AutomatedPair(true, 6));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ConvertSet());
+        Assert.Null(tools.Decoded);
     }
 
     [Theory]

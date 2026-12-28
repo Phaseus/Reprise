@@ -240,6 +240,11 @@ Changing this choice preserves A. If A is zero the choices sound the same.
 Export omits audio after B and keeps the input intact. Other custom repeat
 modes remain preview only. **Game loop** restores the preset on paired sets.
 
+For sets with [recognized trims and fades](replacement-simulation.md#paired-clip-normalization),
+export automatically uses the replacement split and your fade settings. The export
+review identifies these sets. Keep both parts together when combining mods, even
+when repeating from A. Test the first transition and repeat in game.
+
 Single-file intro export is experimental. It produces one WEM and a bank
 with the same object layout. In-game playback of the opening depends on
 transition behavior. Check both the first pass and the first return before
@@ -276,7 +281,7 @@ Keep the timestamped suggestion or enter a new name. For example, `My Mix`
 creates two files in the game's output directory.
 
 - `OmegaStrikers-Windows_My Mix_P.pak` contains the playable mod.
-- `OmegaStrikers-Windows_My Mix_P.reprise` contains private editing data
+- `Projects/OmegaStrikers-Windows_My Mix_P.reprise` contains private editing data
   and full source audio, including audio after B. Keep it for editing.
   Share only the Pak.
 
@@ -285,16 +290,75 @@ and Mod Reconciler to verify the output before publishing. Existing outputs
 are protected. Intermediate conversions are temporary. No files are installed
 or removed from the game. Custom timing still needs in-game testing.
 
+## Save and switch projects
+
+Select the game and matching profile. Open **Projects** to see that game's
+files, newest first. Reprise looks in the game's output directory and its
+`Projects` subfolder. A custom **Mod output root** applies to both. Each
+file has its own row and size, even when two files share a name.
+**Reprise Project** identifies a `.reprise` file, including older projects
+in the output directory. **Unreal Archive** identifies a `.pak`. Choose **Refresh**
+after copying files, or **Open from file…** to browse elsewhere.
+
+Choose **Files…** beside a project to see the WEMs targeted by its saved edits,
+including paired intros. To inspect a downloaded music Pak, copy it into the
+game's mod output directory and choose **Refresh**, then **Files…** on its
+**Unreal Archive** row. Reprise lists indexed WEMs and any included music bank
+for supported uncompressed Omega Strikers Pak v3 files. Titles come from
+the current library. This reads the index without opening the project,
+extracting audio or comparing file contents with the original game.
+
+In **Sound Library**, check **Modified only** beside the category filter to
+see saved and unsaved edits in the current project. Search and category
+filters still apply. Reverting a track removes it from the filtered list.
+Starting a new project clears **Modified only**.
+
+The window title shows the Reprise version and current project name. A
+pencil-and-paper icon beside the project name above the library search
+means you have unsaved changes. Saving or restoring the last saved settings
+clears the icon. Saved edits still appear under **Modified only**.
+
+- **Revert track…** removes the selected entry’s replacement, loops and fades after confirmation.
+  Choose the individual intro in the library to remove an accidental intro edit while keeping the set.
+  **Revert set…** clears the theme and its set edits together. Saved files stay unchanged.
+  **Original** only switches the preview.
+- **Save** in the Sound Library updates the open project in place. Untitled
+  projects open **Save as…**.
+- **Save as…** writes all edited songs to a private file such as
+  `Output/Omega Strikers/Projects/My draft.reprise`. It includes source
+  audio, all custom loops for the active source, the selected loop, repeat
+  settings and fades. It needs the supported original music bank and any
+  required audio decoders. It does not run an encoder or create a Pak.
+  An existing project name prompts for confirmation and shows the destination.
+  Reprise verifies the new file before replacing the previous project.
+  Choose a fresh name to keep both versions. Saving leaves exported Paks
+  unchanged. A project can share a name with an existing Pak.
+- **Import** on an archive starts a new, unsaved project from its encoded
+  audio. To resume editing with the full sources, open the project instead.
+- **Open** checks the file, game profile and audio before switching the
+  current game's edits and returning to the Sound Library. **New project**
+  starts with the original tracks. Neither action changes saved files.
+  If you have unsaved changes, choose **Keep current edits** to go back
+  and save a copy first. A dot beside the project name indicates unsaved edits.
+- **Export mod** creates a playable Pak and a project for only the checked
+  songs. Exporting a copy leaves the open project's Save destination unchanged.
+  A partial export leaves other edits in memory. Save before closing
+  Reprise. There is no autosave.
+
+Projects support 1–64 non-overlapping songs from one supported bank.
+Drafts can include loop modes that cannot be exported. If a replacement
+or set also has separate preview loops on the original track, clear those
+preview loops before saving. Reprise refuses to silently drop them.
+
 ## Reopen a mod
 
-Select the same game and matching profile, then choose **Open mod** or drop
-a project or Pak into the window. A project works independently of the
-original source files. Opening a Pak uses the matching project beside it
-when available. A mismatched project is rejected. Reprise asks before
-replacing edits on matching songs and keeps other songs in the workspace.
-Changes made since the last export are held in memory until you export again.
+To merge songs, choose **Open mod** in the Sound Library or drop a project
+or Pak there. Reprise asks before replacing edits on matching songs and
+keeps other songs in the workspace. A project works independently of the
+original source files. Importing a Pak always reads the archive itself,
+even when a project has the same name.
 
-With only a compatible audio Pak, Reprise decodes WEMs using vgmstream
+For a compatible audio Pak, Reprise decodes WEMs using vgmstream
 and recovers supported timing from the bank. A theme without its intro
 stays a theme-only replacement. Encoded audio has fades baked in and
 re-exporting it can reduce quality. Discarded audio, inactive loops and

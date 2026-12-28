@@ -6,7 +6,7 @@ internal sealed record ExportItem(SongEdit Edit, string Title, string Detail, st
 
 public sealed partial class Workspace
 {
-    private readonly List<OpenedMod> imports = [];
+    private readonly List<(string Game, OpenedMod Mod)> imports = [];
 
     private ModSettings ModSettingsFor(GameSettings game)
     {
@@ -45,6 +45,8 @@ public sealed partial class Workspace
                 $"Loop {loops.Selection}   ·   {loop.Start / (double)loops.Rate:0.000}–{loop.End / (double)loops.Rate:0.000} s";
             if (loop != null || edit.IntroId != null)
                 timing += (loop == null ? song.Full : loop.ReturnFrame == 0) ? "   ·   Repeat from start" : "   ·   Repeat from A";
+            if (edit.IntroId != null && item.NormalizesPair)
+                timing += "\nReplaces original clip timing and fades with your split and fade settings.";
             string ids = edit.IntroId == null ? item.Label : $"WEM {item.IntroId} + {item.Id}";
             items.Add(new(edit, $"{(edit.IntroId == null ? item.Title : item.SetName ?? item.Title)}   ·   {ids}   ·   {source}",
                 $"{timing}   ·   Fade in/out {song.Fades.InMs}/{song.Fades.OutMs} ms", issue));
@@ -52,24 +54,40 @@ public sealed partial class Workspace
         return items;
     }
 
-    internal async Task ImportModAsync(string path, Func<string, Task<bool>> confirm)
+    internal async Task<bool> ImportModAsync(string path, Func<string, Task<bool>> confirm, bool switchProject = false)
     {
-        if (IsWorking) return;
-        if (Game is not { } game) { Status = "Select a game before opening a mod."; return; }
+        if (IsWorking) return false;
+        if (Game is not { } game) { Status = "Select a game before opening a mod."; return false; }
         if (Playing) TogglePlay();
         using var op = new CancellationTokenSource();
         export = op;
-        OpenedMod? pending = null;
         Status = "Checking mod and audio…";
         Changed();
         try
         {
             var settings = ModSettingsFor(game);
-            pending = await Task.Run(() => OpenedMod.OpenAsync(settings, path, tracks, op.Token), op.Token);
+            var pending = await Task.Run(() => OpenedMod.OpenAsync(settings, path, tracks, op.Token), op.Token);
+            return await ApplyModAsync(pending, path, confirm, switchProject, op.Token);
+        }
+        catch (OperationCanceledException) { Status = "Import cancelled."; }
+        catch (Exception ex) { Status = ex.Message; }
+        finally { export = null; Changed(); }
+        return false;
+    }
+
+    // Takes ownership even if the user cancels. Resolve every song before replacing any current edits.
+    internal async Task<bool> ApplyModAsync(OpenedMod pending, string path, Func<string, Task<bool>> confirm,
+        bool switchProject, CancellationToken token)
+    {
+        bool accepted = false;
+        try
+        {
+            string game = Game!.Name;
+            string bank = OriginalBank;
             var updates = new Dictionary<LibraryTrack, Song>();
             foreach (var edit in pending.Songs)
             {
-                var target = tracks.Single(t => t.Id == edit.Id && t.BankPath == settings.Bank);
+                var target = tracks.Single(t => t.Id == edit.Id && t.BankPath == bank);
                 var song = new Song
                 {
                     Replacement = edit.AudioPath, Full = edit.RepeatFull, Fades = edit.Fades,
@@ -80,35 +98,49 @@ public sealed partial class Workspace
                 (song.ReplacementLoops.Rate, song.ReplacementLoops.Frames) = pending.Formats[edit.Id];
                 updates.Add(target, song);
             }
-            var conflicts = updates.Keys.Where(t => songs[(game.Name, t)].Modified).Select(t => t.Title).ToArray();
-            if (conflicts.Length > 0 && !await confirm(string.Join(Environment.NewLine, conflicts)))
+            var affected = switchProject ? songs.Keys.Where(key => key.Game == game).Select(key => key.Track) : updates.Keys;
+            var titles = affected.Where(t => songs[(game, t)].Modified).Select(t => t.Title).ToArray();
+            bool needsConfirmation = switchProject ? HasUnsavedChanges : titles.Length > 0;
+            if (needsConfirmation && !await confirm(string.Join(Environment.NewLine, titles)))
             {
                 Status = "Kept current edits.";
-                return;
+                return false;
             }
-            op.Token.ThrowIfCancellationRequested();
-            bool recovered = pending.Recovered;
-            imports.Add(pending);
-            pending = null;
-            ClearAudio();
-            foreach (var (item, song) in updates) songs[(game.Name, item)] = song;
-            Query = "";
-            export = null;
+            token.ThrowIfCancellationRequested();
+            var clip = pending.TakeFirstPreview();
             var first = updates.Keys.First();
-            if (!Filtered.Contains(first))
-                ClearCategories();
-            await SelectTrackAsync(first);
-            if (Selected == first && HasAudio)
-                Status = recovered ? $"Recovered {updates.Count} song(s) from encoded audio. Fades are baked in. Trimmed audio and alternate loops are unavailable." :
-                    $"Restored {updates.Count} song(s) with source audio, loops and fades.";
+            OpenedMod[] previous = [];
+            if (switchProject)
+            {
+                previous = ResetProject(game);
+            }
+            else
+            {
+                ClearAudio();
+            }
+            imports.Add((game, pending));
+            accepted = true;
+            foreach (var (item, song) in updates)
+            {
+                song.Saved = songs[(game, item)].Saved;
+                songs[(game, item)] = song;
+            }
+            if (switchProject && path.EndsWith(".reprise", StringComparison.OrdinalIgnoreCase))
+                MarkSaved(path);
+            track = first;
+            Replacement = true;
+            InSet = HasPair && !Current.ThemeOnly;
+            SetAudio(clip);
+            Query = "";
+            if (!Filtered.Contains(first)) ClearCategories();
+            Status = pending.Recovered ? $"Recovered {updates.Count} song(s) from encoded audio. Fades are baked in. Trimmed audio and alternate loops are unavailable." :
+                $"Restored {updates.Count} song(s) with source audio, loops and fades.";
+            await ReleaseImportsAsync(previous);
+            return true;
         }
-        catch (OperationCanceledException) { Status = "Import cancelled."; }
-        catch (Exception ex) { Status = ex.Message; }
         finally
         {
-            if (export == op) export = null;
-            Changed();
-            pending?.Dispose();
+            if (!accepted) pending.Dispose();
         }
     }
 }

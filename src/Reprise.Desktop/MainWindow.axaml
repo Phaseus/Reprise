@@ -2,7 +2,7 @@
         xmlns:d="using:Reprise.Desktop" xmlns:c="using:Reprise.Core"
         x:Class="Reprise.Desktop.MainWindow" x:DataType="d:Workspace"
         Width="1220" Height="804" MinWidth="1020" MinHeight="690"
-        Title="Reprise" WindowStartupLocation="CenterScreen" DragDrop.AllowDrop="True">
+        Title="{Binding WindowTitle}" WindowStartupLocation="CenterScreen" DragDrop.AllowDrop="True">
   <Window.Styles>
     <Style Selector=":is(TemplatedControl).tutorialTarget">
       <Setter Property="BorderBrush" Value="#82E1D5"/>
@@ -16,8 +16,8 @@
           <PathIcon Width="31" Height="32" Foreground="#B499FF" Data="M1 14L5 10V23L1 27Z M8 7L12 3V26L8 30Z M15 4L19 0V23L15 27Z M22 10L26 6V21L22 25Z M29 12L33 8V16L29 20Z"/>
           <TextBlock Text="Reprise" FontSize="23" FontWeight="Bold" LetterSpacing="-0.65"/>
         </StackPanel>
-        <Border Grid.Column="1" Background="#353641" Width="1" Height="26" Margin="26,0"/>
-        <ComboBox Grid.Column="2" x:Name="GamePicker" ItemsSource="{Binding Games}" PlaceholderText="Select game" Width="202" VerticalAlignment="Center" IsEnabled="{Binding !Exporting}">
+        <Border Grid.Column="1" Background="#353641" Width="1" Height="26" Margin="14,0"/>
+        <ComboBox Grid.Column="2" x:Name="GamePicker" ItemsSource="{Binding Games}" PlaceholderText="Select game" Width="188" VerticalAlignment="Center" IsEnabled="{Binding !Exporting}">
           <ComboBox.ItemTemplate><DataTemplate x:DataType="d:GameSettings">
             <StackPanel Orientation="Horizontal" Spacing="9">
               <PathIcon Foreground="#B69AFF" Data="M5 5H19Q21 5 22 10L24 18Q22 22 18 18L16 16H8L6 18Q2 22 0 18L2 10Q3 5 5 5Z M6 8V10H4V12H6V14H8V12H10V10H8V8Z M16 10H18V12H16Z M19 8H21V10H19Z"/>
@@ -25,15 +25,19 @@
             </StackPanel>
           </DataTemplate></ComboBox.ItemTemplate>
         </ComboBox>
-        <TabStrip Grid.Column="3" x:Name="Sections" SelectedIndex="0" HorizontalAlignment="Left" Margin="28,0,0,0"
+        <TabStrip Grid.Column="3" x:Name="Sections" SelectedIndex="0" HorizontalAlignment="Left" Margin="12,0,0,0"
                   VerticalAlignment="Center" IsEnabled="{Binding !IsWorking}" AutomationProperties.Name="Workspace">
           <TabStrip.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></TabStrip.ItemsPanel>
           <TabStripItem Content="Sound Library" FontSize="14" Padding="10,8"/>
           <TabStripItem Content="Config Editor" FontSize="14" Padding="10,8"/>
+          <TabStripItem Content="Projects" FontSize="14" Padding="10,8"/>
         </TabStrip>
-        <Button Grid.Column="4" x:Name="ImportButton" Click="Import" IsEnabled="{Binding !Exporting}" IsVisible="{Binding #LibraryPage.IsVisible}">
-          <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="M11 3H13V11H21V13H13V21H11V13H3V11H11Z" Width="13" Height="13"/><TextBlock Text="Import audio"/></StackPanel>
-        </Button>
+        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8" IsVisible="{Binding #LibraryPage.IsVisible}">
+          <Button Content="Save" Click="SaveProject" IsEnabled="{Binding CanExport}" ToolTip.Tip="{Binding ProjectTitle}"/>
+          <Button x:Name="ImportButton" Click="Import" IsEnabled="{Binding !Exporting}">
+            <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="M11 3H13V11H21V13H13V21H11V13H3V11H11Z" Width="13" Height="13"/><TextBlock Text="Import audio"/></StackPanel>
+          </Button>
+        </StackPanel>
         <Border Grid.Column="5" Margin="10,0,14,0" ToolTip.Tip="{Binding ExportHint}" IsVisible="{Binding #LibraryPage.IsVisible}">
           <Button x:Name="ExportButton" Classes="primary" Click="Export" IsEnabled="{Binding CanExport}">
             <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="M11 16V6L7 10L5 8L12 1L19 8L17 10L13 6V16Z M3 14H5V20H19V14H21V22H3Z"/><TextBlock Text="Export mod"/></StackPanel>
@@ -69,6 +73,61 @@
       </Grid>
     </Border>
     <ContentControl Grid.Row="2" x:Name="ConfigPage" IsVisible="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+    <Grid Grid.Row="2" x:Name="ProjectsPage" IsVisible="False" Margin="32,24" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="18">
+      <Border Classes="panel" Padding="22,18">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+          <StackPanel Spacing="5">
+            <TextBlock Text="CURRENT PROJECT" Classes="label" Foreground="{StaticResource Accent}"/>
+            <TextBlock Text="{Binding ProjectTitle}" FontSize="23" FontWeight="Bold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ProjectTitle}"/>
+            <TextBlock Text="{Binding ProjectState}" Classes="hint"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" IsEnabled="{Binding !IsWorking}">
+            <Button Content="New project" Click="NewProject" IsEnabled="{Binding HasGame}"/>
+            <Button Content="Save as…" Classes="primary" Click="SaveProjectAs" IsEnabled="{Binding CanExport}"
+                    ToolTip.Tip="Choose a project name and save all edited songs without creating a Pak"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="18">
+        <StackPanel Spacing="5">
+          <TextBlock Text="Projects and archives" FontSize="18" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding ProjectFolder}" Classes="hint" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ProjectFolder}"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" IsEnabled="{Binding !IsWorking}">
+          <Button Content="Refresh" Click="RefreshProjects" IsEnabled="{Binding HasGame}"/>
+          <Button Content="Open from file…" Click="OpenMod" IsEnabled="{Binding HasGame}"/>
+        </StackPanel>
+      </Grid>
+      <Border Grid.Row="2" Classes="panel" Padding="10">
+        <Grid>
+          <TextBlock Text="{Binding ProjectMessage}" Foreground="{StaticResource Subtle}" HorizontalAlignment="Center"
+                     TextWrapping="Wrap" TextAlignment="Center" Margin="20"/>
+          <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding Projects}" IsEnabled="{Binding !IsWorking}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="d:ProjectFile">
+                  <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="12,13">
+                    <Grid ColumnDefinitions="24,*,180,100,Auto,Auto" ColumnSpacing="14">
+                      <PathIcon Data="{StaticResource Folder}" Foreground="{StaticResource Accent}" Width="19" Height="19"/>
+                      <StackPanel Grid.Column="1" Spacing="4" ToolTip.Tip="{Binding FilePath}">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Kind}" Classes="hint"/>
+                      </StackPanel>
+                      <TextBlock Grid.Column="2" Text="{Binding LastSaved}" Classes="hint"/>
+                      <TextBlock Grid.Column="3" Text="{Binding Size}" Classes="hint" HorizontalAlignment="Right"/>
+                      <Button Grid.Column="4" Content="Files…" Click="ShowProjectFiles" AutomationProperties.Name="{Binding Name, StringFormat='Show files in {0}'}"/>
+                      <Button Grid.Column="5" Content="{Binding ActionLabel}" MinWidth="80" Classes="active" Click="SwitchProject" AutomationProperties.Name="{Binding ActionName}"/>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+      <TextBlock Grid.Row="3" Classes="hint" TextWrapping="Wrap"
+                 Text="Open restores a saved project. Import starts a new project from the Pak’s audio. To merge songs into your current project, use Open mod in the Sound Library."/>
+    </Grid>
     <Grid Grid.Row="2" x:Name="LibraryPage" ColumnDefinitions="298,*">
       <Border Background="#16171F" BorderThickness="0,0,1,0" BorderBrush="{StaticResource Line}">
         <Grid RowDefinitions="Auto,Auto,*,Auto">
@@ -77,10 +136,18 @@
             <Border Grid.Column="1" CornerRadius="6" Padding="8,3" Background="#292A36"><TextBlock Text="{Binding Count}" FontSize="12" Foreground="#C6C6D5"/></Border>
           </Grid>
           <StackPanel Grid.Row="1" Margin="17,0,17,14" Spacing="8">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="4,0,4,4" IsVisible="{Binding HasGame}">
+            <PathIcon Data="{StaticResource Folder}" Width="15" Height="15" Foreground="{StaticResource Accent}"/>
+            <TextBlock Grid.Column="1" Text="{Binding ProjectTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ProjectTitle}"/>
+            <PathIcon Grid.Column="2" Width="18" Height="18" Foreground="{StaticResource Accent}"
+                      IsVisible="{Binding HasUnsavedChanges}" ToolTip.Tip="Unsaved changes" AutomationProperties.Name="Unsaved changes"
+                      Data="M2 2H15V4H4V20H18V14H20V22H2Z M7 8H12V10H7Z M8 18L9 14L18 5L21 8L12 17Z M19 4L21 2L24 5L22 7Z"/>
+          </Grid>
           <TextBox x:Name="SoundSearch" Watermark="Title, category or ID" Text="{Binding Query, Mode=TwoWay}" Height="38">
             <TextBox.InnerLeftContent><PathIcon Width="15" Height="15" Margin="12,0,0,0" Foreground="#9192A5" Data="M10 2A8 8 0 1 0 15 16L21 22L22.5 20.5L16.5 14.5A8 8 0 0 0 10 2 M10 4A6 6 0 1 1 9.99 4Z"/></TextBox.InnerLeftContent>
           </TextBox>
-          <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Filter by category">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Filter by category" ToolTip.Tip="{Binding CategoryCaption}">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Text="{Binding CategoryCaption}" TextTrimming="CharacterEllipsis"/>
               <PathIcon Grid.Column="1" Width="12" Height="7" Data="M0 0 L6 6 L12 0 Z"/>
@@ -109,6 +176,9 @@
               </Flyout>
             </Button.Flyout>
           </Button>
+          <CheckBox Grid.Column="1" Content="Modified only" IsChecked="{Binding ModifiedOnly, Mode=TwoWay}"
+                    ToolTip.Tip="Show tracks with edits in the current project, including saved edits"/>
+          </Grid>
           </StackPanel>
           <ListBox x:Name="Library" Grid.Row="2" Margin="10,0" Background="Transparent" BorderThickness="0" Padding="0"
                    ItemsSource="{Binding Filtered}" IsEnabled="{Binding !Exporting}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -162,6 +232,7 @@
             </StackPanel>
             <Border Grid.Column="2" Padding="4" CornerRadius="10" Background="#1C1E29" VerticalAlignment="Center">
               <StackPanel Orientation="Horizontal" Spacing="2">
+                <Button Content="{Binding RevertLabel}" Classes="flat" IsVisible="{Binding CanRevert}" Click="Revert"/>
                 <Button Content="Original" Classes="flat" Classes.active="{Binding !Replacement}" IsEnabled="{Binding HasTrack}" Click="Original"/>
                 <Button Content="Replacement" Classes="flat" Classes.active="{Binding Replacement}" IsEnabled="{Binding HasReplacement}" Click="ReplacementSource"/>
               </StackPanel>
@@ -251,15 +322,19 @@
       </ScrollViewer>
     </Grid>
     <Border Grid.Row="3" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Background="#191A23" Padding="21,0">
-      <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto">
         <Ellipse Width="7" Height="7" Fill="#6AE1CB" Margin="0,0,11,0"/>
         <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Status}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}"/>
         <Button Grid.Column="2" Classes="flat" Content="Cancel" IsVisible="{Binding IsWorking}" Click="Cancel" Padding="10,4"/>
-        <Button Grid.Column="3" Content="Help" Classes="flat" Padding="12,5" Margin="10,0,0,0">
+        <Button Grid.Column="4" Content="Update available" IsVisible="{Binding UpdateAvailable}"
+                Classes="flat" Foreground="{StaticResource Accent}" Click="ShowUpdate" Padding="10,4"/>
+        <Button Grid.Column="5" Content="Help" Classes="flat" Padding="12,5" Margin="10,0,0,0">
           <Button.Flyout>
             <MenuFlyout Placement="TopEdgeAlignedRight">
               <MenuItem Header="Interactive tutorial" Click="StartTutorial"/>
               <MenuItem Header="Mod Reconciler tutorial" Click="StartReconcilerTutorial"/>
+              <Separator/>
+              <MenuItem Header="Check for Updates" Click="CheckForUpdates"/>
             </MenuFlyout>
           </Button.Flyout>
         </Button>

@@ -1,6 +1,6 @@
 namespace Reprise.Core;
 
-/// <summary>Owns temporary audio sources for editing until the workspace closes.</summary>
+/// <summary>Owns temporary audio sources for as long as the workspace uses the imported songs.</summary>
 public sealed class OpenedMod : IDisposable
 {
     private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("Reprise-Edit-");
@@ -8,6 +8,15 @@ public sealed class OpenedMod : IDisposable
     private readonly Dictionary<uint, (int Rate, int Frames)> formats = [];
     public IReadOnlyDictionary<uint, (int Rate, int Frames)> Formats => formats;
     public bool Recovered { get; private set; }
+    private PreviewAudio? firstPreview;
+
+    /// <summary>Transfer the already validated preview to the editor without decoding it twice.</summary>
+    public PreviewAudio TakeFirstPreview()
+    {
+        var clip = firstPreview ?? throw new InvalidOperationException("The preview has already been taken.");
+        firstPreview = null;
+        return clip;
+    }
 
     private OpenedMod() { }
 
@@ -21,9 +30,7 @@ public sealed class OpenedMod : IDisposable
         try
         {
             var library = tracks.Where(t => t.CanPackage && t.BankPath == settings.Bank).ToDictionary(t => t.Id);
-            bool pak = path.EndsWith(".pak", StringComparison.OrdinalIgnoreCase);
-            string project = pak ? Path.ChangeExtension(path, ".reprise") : path;
-            if (pak && !File.Exists(project))
+            if (path.EndsWith(".pak", StringComparison.OrdinalIgnoreCase))
             {
                 mod.Recovered = true;
                 using var session = await MusicReconciler.OpenAsync(settings.Bank, [path], referenceHash, token, importing: true);
@@ -41,9 +48,9 @@ public sealed class OpenedMod : IDisposable
                     var (split, end) = await ModBatch.DecodeAsync(settings, session.MediaPath(track.Id), intro, output, token);
                     LoopRegion[] loops = intro != null || option.ReturnFrame != null
                         ? [new LoopRegion("Recovered", intro != null ? split : checked((int)option.ReturnFrame!.Value),
-                            end, RepeatMode.Continuous) { RepeatFromStart = option.LinkedId != null }]
+                            end, RepeatMode.Continuous) { RepeatFromStart = option.RepeatFullSong }]
                         : [];
-                    recovered.Add(new(track.Id, intro == null ? null : track.IntroId, output, loops.Length, loops, option.LinkedId != null, default));
+                    recovered.Add(new(track.Id, intro == null ? null : track.IntroId, output, loops.Length, loops, option.RepeatFullSong, default));
                 }
                 if (remaining.Count > 0) throw new InvalidDataException($"Unknown music ID {remaining.Keys.First()} in this game.");
                 ModProject.ValidateSet(recovered);
@@ -53,16 +60,17 @@ public sealed class OpenedMod : IDisposable
             {
                 if (await ModProject.HashAsync(settings.Bank, token) != referenceHash)
                     throw new InvalidDataException("Choose the supported original mus.bnk.");
-                string? hash = pak ? await ModProject.HashAsync(path, token) : null;
-                mod.Songs = await ModProject.ReadAsync(project, referenceHash, hash, mod.directory.FullName, token);
+                mod.Songs = await ModProject.ReadAsync(path, referenceHash, null, mod.directory.FullName, token);
             }
-            foreach (var edit in mod.Songs)
+            // Decode the initially selected song last so no other preview has to be retained.
+            foreach (var edit in mod.Songs.Reverse())
             {
                 if (!library.TryGetValue(edit.Id, out var track) || edit.IntroId != null && track.IntroId != edit.IntroId)
                     throw new InvalidDataException($"Select the matching game profile for WEM {edit.Id}.");
                 var clip = await PreviewAudio.LoadAsync(edit.AudioPath, settings.Ffmpeg, settings.Vgmstream, token);
                 mod.formats.Add(edit.Id, (clip.Rate, clip.Frames));
                 foreach (var loop in edit.Loops) loop.Validate(clip.Frames);
+                if (edit.Id == mod.Songs[0].Id) mod.firstPreview = clip;
             }
             return mod;
         }
@@ -75,6 +83,7 @@ public sealed class OpenedMod : IDisposable
 
     public void Dispose()
     {
+        firstPreview = null;
         if (directory.Exists) directory.Delete(true);
     }
 }

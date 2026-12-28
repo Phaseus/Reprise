@@ -145,9 +145,14 @@ public static class SoundBankWriter
         var parent = new DirectoryInfo(Path.GetDirectoryName(path)!);
         if (!parent.Exists)
             throw new DirectoryNotFoundException($"Create the output directory first: {parent.FullName}");
+        CheckOutputDirectory(parent);
+    }
+
+    internal static void CheckOutputDirectory(DirectoryInfo parent)
+    {
         for (var folder = parent; folder != null; folder = folder.Parent)
         {
-            if ((folder.Attributes & FileAttributes.ReparsePoint) != 0 || IsSourceDirectory(folder.Name))
+            if (IsSourceDirectory(folder.Name) || folder.Exists && (folder.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new IOException($"Choose an output outside source folders and directory links: {folder.FullName}");
         }
     }

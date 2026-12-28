@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType>
     <ApplicationIcon>Assets/Reprise.ico</ApplicationIcon>
     <TargetFramework>net10.0</TargetFramework>
+    <VersionPrefix>1.2.0</VersionPrefix>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>

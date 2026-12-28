@@ -163,13 +163,16 @@ internal static class MusicFixture
     }
 
     internal static byte[] Pair(short themeLoop = 0, bool seamless = true, byte streamType = 2,
-        bool repeatedPlay = false, uint memorySize = 0, double themeExit = 500)
+        bool repeatedPlay = false, uint memorySize = 0, double themeExit = 500,
+        Action<BinaryWriter, uint>? envelopes = null, bool padded = false, double introTrim = 0)
     {
         byte[] LeafTrack(uint id, uint parent, uint source, double duration) => Item(11, id, Bytes(w =>
         {
             w.Write(Track(source, duration, streamType: streamType, memorySize: memorySize,
-                sourceId: source, beginTrim: 0)[9..]);
-            w.Write(0u);
+                sourceId: source, beginTrim: padded && source == 58 ? -20 : 0,
+                endTrim: source == 57 ? introTrim : padded ? 5 : 0)[9..]);
+            if (envelopes == null) w.Write(0u);
+            else envelopes(w, source);
             NodeBase(w, parent);
             w.Write(new byte[5]);
         }));
@@ -195,8 +198,8 @@ internal static class MusicFixture
         }));
         var start = repeatedPlay ? Event(20, 20) : Event(20);
         return [.. Header(), .. Objects(start, Action(), Switch(), sequence,
-            Segment(100.125, 100.125, entry: 0), LeafTrack(123, 50, 57, 100.125),
-            Segment(500, themeExit, id: 51, track: 124, entry: 0), LeafTrack(124, 51, 58, 500))];
+            Segment(100.125, 100.125, entry: 0), LeafTrack(123, 50, 57, 100.125 - introTrim),
+            Segment(500, themeExit, id: 51, track: 124, entry: padded ? 22 : 0), LeafTrack(124, 51, 58, padded ? 475 : 500))];
     }
 
     internal static byte[] Playlist(uint childCount = 1, bool transitionObject = false) => Item(13, 40, Bytes(w =>

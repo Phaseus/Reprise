@@ -21,7 +21,7 @@ public static class ReconcilerGuide
             var selected = group.First(option => option.Package == package);
             if (selected.LinkedId is uint partner && choices.GetValueOrDefault(partner) != package)
                 return $"2 of 3 · Keep {group.Key}.wem and {partner}.wem together. " +
-                    "Choose the same Pak for both parts so the full song repeats correctly.";
+                    "Choose the same Pak for both parts to preserve the set’s timing and repeat mode.";
         }
         if (remaining > 0)
             return $"2 of 3 · Choices left: {remaining}. Pick a source in each dropdown. Compare duration and timing. " +

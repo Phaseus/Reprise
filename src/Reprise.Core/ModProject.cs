@@ -36,6 +36,95 @@ public static class ModProject
     private sealed record Entry(SongEdit Edit, long Size, string Sha256);
     private sealed record Manifest(string BankHash, string PakHash, Entry[] Entries);
 
+    public static string CompanionPath(string package) =>
+        Path.Combine(GameFolders.Projects(Path.GetDirectoryName(Path.GetFullPath(package))!),
+            Path.ChangeExtension(Path.GetFileName(package), ".reprise"));
+
+    public static string? ExistingProject(string gameOutput, string name)
+    {
+        string file = GameFolders.OutputName(name) + ".reprise";
+        string current = Path.Combine(GameFolders.Projects(gameOutput), file);
+        string legacy = Path.Combine(gameOutput, file);
+        return File.Exists(current) ? current : File.Exists(legacy) ? legacy : null;
+    }
+
+    public static string NewPath(string gameOutput, string name)
+    {
+        string stem = GameFolders.OutputName(name);
+        string path = Path.Combine(GameFolders.Projects(gameOutput), stem + ".reprise");
+        if (Path.Exists(path) || Path.Exists(Path.Combine(gameOutput, stem + ".reprise")))
+            throw new IOException("A project with this name exists. Choose another name.");
+        return path;
+    }
+
+    /// <summary>Save editable sources independently of a Pak. An empty Pak hash cannot match any package.</summary>
+    public static Task<string> SaveAsync(ModSettings settings, IReadOnlyList<SongEdit> edits, string gameOutput,
+        string name, CancellationToken token) =>
+        SaveAsync(settings, edits, gameOutput, name, token, OmegaStrikersPackage.OriginalSha256);
+
+    internal static Task<string> SaveAsync(ModSettings settings, IReadOnlyList<SongEdit> edits, string gameOutput,
+        string name, CancellationToken token, string referenceHash)
+    {
+        token.ThrowIfCancellationRequested();
+        return SaveToAsync(settings, edits, NewPath(Path.GetFullPath(gameOutput), name), false, token, referenceHash);
+    }
+
+    public static Task<string> ReplaceAsync(ModSettings settings, IReadOnlyList<SongEdit> edits, string path,
+        CancellationToken token) => SaveToAsync(settings, edits, path, true, token, OmegaStrikersPackage.OriginalSha256);
+
+    internal static async Task<string> SaveToAsync(ModSettings settings, IReadOnlyList<SongEdit> edits,
+        string path, bool replace, CancellationToken token, string referenceHash)
+    {
+        token.ThrowIfCancellationRequested();
+        ValidateSet(edits);
+        path = Path.GetFullPath(path);
+        if (!path.EndsWith(".reprise", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Choose a .reprise project file.");
+        if (await HashAsync(settings.Bank, token) != referenceHash)
+            throw new InvalidDataException("Choose the supported original mus.bnk.");
+        string directory = Path.GetDirectoryName(path)!;
+        var original = new FileInfo(path);
+        GameFolders.CreateOutputDirectory(directory);
+        if (replace)
+        {
+            if (!original.Exists || (original.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("The project is missing or is a file link. Use Save as with a different name.");
+            if (edits.Any(e => Path.GetFullPath(e.AudioPath).Equals(path, StringComparison.OrdinalIgnoreCase) ||
+                e.OriginalIntroPath != null && Path.GetFullPath(e.OriginalIntroPath).Equals(path, StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("Choose a project file separate from the source audio.");
+            await ReadAsync(path, referenceHash, null, null, token);
+        }
+        else SoundBankWriter.CheckNewDestination(path);
+        var work = Directory.CreateDirectory(Path.Combine(directory, $".reprise-{Guid.NewGuid():N}.tmp"));
+        try
+        {
+            var sources = new List<SongEdit>();
+            foreach (var edit in edits)
+            {
+                token.ThrowIfCancellationRequested();
+                var source = await ModBatch.SnapshotAsync(settings, edit, Path.Combine(work.FullName, edit.Id.ToString()), token);
+                var clip = await PreviewAudio.LoadAsync(source.AudioPath, settings.Ffmpeg, settings.Vgmstream, token);
+                foreach (var loop in edit.Loops) loop.Validate(clip.Frames);
+                sources.Add(source);
+            }
+            string staged = Path.Combine(work.FullName, "draft.reprise");
+            await WriteAsync(staged, referenceHash, "", sources, token);
+            await ReadAsync(staged, referenceHash, "", null, token);
+            token.ThrowIfCancellationRequested();
+            if (replace)
+            {
+                var current = new FileInfo(path);
+                if (!current.Exists || current.LastWriteTimeUtc != original.LastWriteTimeUtc ||
+                    current.Length != original.Length || (current.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("The project changed during saving. Use Save as to keep both versions.");
+                File.Replace(staged, path, null);
+            }
+            else File.Move(staged, path, false);
+            return path;
+        }
+        finally { work.Delete(true); }
+    }
+
     public static void ValidateSet(IReadOnlyList<SongEdit> edits)
     {
         if (edits.Count is < 1 or > 64) throw new InvalidDataException("Choose 1–64 songs.");
@@ -89,11 +178,22 @@ public static class ModProject
         output.Flush(true);
     }
 
-    // A null directory verifies a staged project without making a second copy of the sources.
-    internal static async Task<SongEdit[]> ReadAsync(string path, string bankHash, string? pakHash, string? directory,
-        CancellationToken token)
+    /// <summary>Lists target media from the saved index without extracting or decoding the sources.</summary>
+    public static async Task<uint[]> ListMediaAsync(string path, CancellationToken token)
     {
         await using var input = File.OpenRead(path);
+        var manifest = await ReadIndexAsync(input, token);
+        var ids = new List<uint>();
+        foreach (var entry in manifest.Entries)
+        {
+            if (entry.Edit.IntroId is uint intro) ids.Add(intro);
+            ids.Add(entry.Edit.Id);
+        }
+        return ids.ToArray();
+    }
+
+    private static async Task<Manifest> ReadIndexAsync(FileStream input, CancellationToken token)
+    {
         byte[] header = new byte[44];
         await input.ReadExactlyAsync(header, token);
         int length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(8));
@@ -105,19 +205,31 @@ public static class ModProject
             throw new InvalidDataException("Project index checksum mismatch.");
         var manifest = JsonSerializer.Deserialize<Manifest>(index, new JsonSerializerOptions
             { MaxDepth = 10, AllowDuplicateProperties = false });
-        if (manifest?.Entries is not { Length: > 0 and <= 64 } || manifest.BankHash != bankHash ||
+        if (manifest?.Entries is not { Length: > 0 and <= 64 } ||
             manifest.Entries.Any(e => e?.Edit == null || e.Size is <= 0 or > MaxSource) ||
             manifest.Entries.Sum(e => e.Size) != input.Length - input.Position)
             throw new InvalidDataException("Invalid project, truncated audio or incompatible original music bank.");
+        ValidateSet(manifest.Entries.Select(e => e.Edit).ToArray());
+        foreach (var entry in manifest.Entries) Extension(entry.Edit.AudioPath);
+        return manifest;
+    }
+
+    // A null directory verifies a staged project without making a second copy of the sources.
+    internal static async Task<SongEdit[]> ReadAsync(string path, string bankHash, string? pakHash, string? directory,
+        CancellationToken token)
+    {
+        await using var input = File.OpenRead(path);
+        var manifest = await ReadIndexAsync(input, token);
+        if (manifest.BankHash != bankHash)
+            throw new InvalidDataException("Incompatible original music bank.");
         if (pakHash != null && manifest.PakHash != pakHash)
-            throw new InvalidDataException("The adjacent project belongs to another Pak. Open the project directly or move the Pak to a separate folder.");
+            throw new InvalidDataException("The saved project failed Pak hash verification.");
         var edits = manifest.Entries.Select(e => e.Edit).ToArray();
-        ValidateSet(edits);
         byte[] buffer = new byte[65536];
         for (int i = 0; i < edits.Length; i++)
         {
             var entry = manifest.Entries[i];
-            var ext = Extension(entry.Edit.AudioPath);
+            var ext = entry.Edit.AudioPath;
             string? file = directory == null ? null : Path.Combine(directory, $"{entry.Edit.Id}{ext}");
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             await using var output = file == null ? null : new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);

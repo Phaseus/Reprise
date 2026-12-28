@@ -10,7 +10,10 @@ public sealed record PartPreview(uint SourceId, uint SegmentId, uint TrackId, Me
     WemMetadata? OriginalMedia, long StartSample, long EndSampleExclusive, double ReplacementDurationMs,
     double SourceDurationMs, double SourceDeltaMs, double ClipStartMs, double ClipEndMs,
     double SegmentDurationMs, double? EntryMs, double? ExitMs, double PotentialCutoffMs, double PotentialSilenceMs,
-    TimingProposal? Proposed, string? ProposalBlocked);
+    TimingProposal? Proposed, string? ProposalBlocked)
+{
+    internal bool NormalizePairClip { get; init; }
+}
 
 public sealed record LoopSetting(uint ItemId, short StoredLoop, short ProposedLoop);
 
@@ -120,7 +123,7 @@ public static class ReplacementSimulator
             var first = Resolve(bank, id);
             sequence = PlanSequence(bank.Music, first, main, metadata, customSplit);
             split = sequence.SplitSample;
-            intro = Compare(first, metadata, 0, split, warnings);
+            intro = Compare(first, metadata, 0, split, warnings, normalizePair: NeedsNormalization(bank.Music, first));
             warnings.Add(customSplit.HasValue ? "Custom intro length. In-game playback is unverified." :
                 "The split preserves the original intro length to the nearest input frame. Musical alignment and seamless playback are unverified.");
         }
@@ -134,7 +137,8 @@ public static class ReplacementSimulator
             if (bank.Music.Tracks.Single(t => t.Id == main.Route.TrackId).Automations.Count != 0)
                 warnings.Add("Original clip fades and gain automation are set to unity on the replacement.");
         }
-        var theme = Compare(main, metadata, split, metadata.SampleCount, warnings, single ? customSplit : null);
+        var theme = Compare(main, metadata, split, metadata.SampleCount, warnings, single ? customSplit : null,
+            intro != null && NeedsNormalization(bank.Music, main));
         if (intro != null && (intro.Proposed == null || theme.Proposed == null))
         {
             sequence = null;
@@ -149,7 +153,7 @@ public static class ReplacementSimulator
         part with { Proposed = null, ProposalBlocked = part.ProposalBlocked ?? "The other part cannot be adjusted." };
 
     private static PartPreview Compare(Target target, ReplacementMetadata audio, long start, long end,
-        List<string> warnings, long? returnFrame = null)
+        List<string> warnings, long? returnFrame = null, bool normalizePair = false)
     {
         var route = target.Route;
         var timing = target.Segment.Timing!;
@@ -172,9 +176,11 @@ public static class ReplacementSimulator
         // The replacement has already been cut at B. Original trims and cue margins
         // describe the old recording and do not apply to the new full-span clip.
         double entry = timing.EntryCandidateMs ?? 0;
-        if (returnFrame is long frame)
+        if (normalizePair)
+            warnings.Add($"Source {route.SourceId}: replacing original clip offsets, trims, cues and fades with full-span timing and unity gain.");
+        if (returnFrame.HasValue || normalizePair)
         {
-            entry = frame * 1000d / audio.SampleRateHz;
+            entry = returnFrame.GetValueOrDefault() * 1000d / audio.SampleRateHz;
             newEnd = newSegment = replacement;
             newExit = replacement;
             clipStart = 0;
@@ -191,7 +197,7 @@ public static class ReplacementSimulator
             blocked = "Shared media, parent conflict or multiple tracks/clips need manual review.";
         else if (timing.Markers.Count != 2)
             blocked = "Exactly two ordered cue candidates are required.";
-        else if (clip.BeginTrimMs < 0 || clip.EndTrimMs > 0 || clip.EventId != 0)
+        else if (clip.EventId != 0 || (!normalizePair && (clip.BeginTrimMs < 0 || clip.EndTrimMs > 0)))
             blocked = "Repeat trims or event clips are outside this timing model.";
         else if (!double.IsFinite(newEnd) || !double.IsFinite(newSegment) || !double.IsFinite(newExit!.Value) ||
             newEnd <= clipStart || newSegment <= 0 || newExit <= entry || newExit > newSegment)
@@ -202,7 +208,7 @@ public static class ReplacementSimulator
         return new(route.SourceId, route.SegmentId, route.TrackId, target.Status, target.Original,
             start, end, replacement, route.SourceDurationMs, delta, clipStart, clipEnd, timing.DurationMs,
             timing.EntryCandidateMs, timing.ExitCandidateMs, Math.Max(0, delta),
-            Math.Min(Math.Max(0, -delta), clipEnd - clipStart), proposal, blocked);
+            Math.Min(Math.Max(0, -delta), clipEnd - clipStart), proposal, blocked) { NormalizePairClip = normalizePair };
     }
 
     private static SequencePreview PlanSequence(MusicHierarchy music, Target first, Target main,
@@ -233,8 +239,8 @@ public static class ReplacementSimulator
             rule.SourceIds is not [uint.MaxValue] || rule.DestinationIds is not [uint.MaxValue] ||
             rule.FadeIn.DurationMs != 0 || rule.FadeOut.DurationMs != 0 ||
             rule.FadeIn.OffsetMs != 0 || rule.FadeOut.OffsetMs != 0 ||
-            !FullSpan(first) || !FullSpan(main))
-            throw new InvalidDataException("Paired previews require full-span clips, boundary cues and a zero-fade exit-marker transition.");
+            !SupportsPairClip(music, first.Route, first.Clip) || !SupportsPairClip(music, main.Route, main.Clip))
+            throw new InvalidDataException("Paired previews require supported clip timing and automation and a zero-fade exit-marker transition.");
 
         double frames = customSplit ?? (a.SegmentDurationMs * audio.SampleRateHz / 1000.0);
         if (frames < 0.5 || frames >= audio.SampleCount - 0.5)
@@ -249,8 +255,45 @@ public static class ReplacementSimulator
     // the exact cue margin by shifting both positions by the same duration delta.
     private const double ExitMarginLimitMs = 1000d / 48000;
 
-    private static bool FullSpan(Target target) =>
-        FullSpan(target.Clip, target.Segment.Timing, target.Route.SourceDurationMs);
+    private static bool NeedsNormalization(MusicHierarchy music, Target target) =>
+        target.Clip.EndTrimMs != 0 ||
+        music.Tracks.Single(t => t.Id == target.Route.TrackId).Automations.Count != 0;
+
+    // Automation uses float seconds, whereas segment and clip fields use double ms.
+    internal static bool SupportsPairClip(MusicHierarchy music, MusicRoute route, MusicClip clip)
+    {
+        var timing = music.Nodes.Single(n => n.Id == route.SegmentId).Timing;
+        var curves = music.Tracks.Single(t => t.Id == route.TrackId).Automations;
+        if (curves.Count == 0)
+            return FullSpan(clip, timing, route.SourceDurationMs) ||
+                clip is { EventId: 0, PlayAtMs: 0, BeginTrimMs: 0, EndTrimMs: < 0 } &&
+                timing is { Markers.Count: 2, EntryCandidateMs: 0, DurationMs: > 0 } &&
+                timing.ExitCandidateMs == timing.DurationMs && route.ClipEndMs is double trimmedEnd &&
+                Math.Abs(trimmedEnd - timing.DurationMs) <= MediaInspector.DurationToleranceMs;
+        if (clip.EventId != 0 || timing is not { Markers.Count: 2, EntryCandidateMs: double entry,
+                ExitCandidateMs: double exit } || entry < 0 || exit <= entry || exit > timing.DurationMs ||
+            curves[^1] is not { ClipIndex: 0, Type: 4, Points: [
+                { Seconds: 0, Value: 1, Interpolation: 9 },
+                { Seconds: > 0, Value: 1 } hold,
+                { Value: 0, Interpolation: 9 } end] } ||
+            hold.Seconds >= end.Seconds || end.Seconds != (float)(timing.DurationMs / 1000))
+            return false;
+
+        // The signed trim cancels the offset. Allow one reference frame of rounding.
+        if (clip.PlayAtMs != -clip.BeginTrimMs || route.ClipEndMs is not double clipEnd ||
+            Math.Abs(clipEnd - timing.DurationMs) > ExitMarginLimitMs) return false;
+        if (curves.Count == 1)
+            return clip.PlayAtMs == 0 && entry == 0 && exit == timing.DurationMs &&
+                clip.EndTrimMs is >= -ExitMarginLimitMs and <= 0 && hold.Interpolation == 7;
+
+        // Padded theme with a pre-entry fade-in and exit inside the terminal fade.
+        return curves.Count == 2 && clip.PlayAtMs > 0 && clip.PlayAtMs <= entry &&
+            clip.EndTrimMs > 0 && hold.Interpolation == 0 && hold.Seconds * 1000d <= exit &&
+            curves[0] is { ClipIndex: 0, Type: 3, Points: [
+                { Seconds: 0, Value: 0, Interpolation: 1 },
+                { Seconds: > 0, Value: 1, Interpolation: 9 } rise] } &&
+            rise.Seconds * 1000d <= entry && rise.Seconds < hold.Seconds;
+    }
 
     internal static bool FullSpan(MusicClip clip, SegmentTiming? segment, double durationMs) =>
         clip is { PlayAtMs: 0, BeginTrimMs: 0, EndTrimMs: 0 } &&

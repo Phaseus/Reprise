@@ -17,9 +17,10 @@ public static class ModBatch
     {
         ModProject.ValidateSet(songs);
         string output = Path.GetFullPath(package);
-        string project = Path.ChangeExtension(output, ".reprise");
+        string project = ModProject.CompanionPath(output);
         OmegaStrikersPackage.CheckDestination(output, "");
-        SoundBankWriter.CheckNewDestination(project);
+        SoundBankWriter.CheckNewDestination(Path.ChangeExtension(output, ".reprise"));
+        if (Path.Exists(project)) throw new IOException($"Project already exists. Choose a new name: {project}");
         await using var original = File.OpenRead(settings.Bank);
         if (Convert.ToHexString(await SHA256.HashDataAsync(original, token)) != referenceHash)
             throw new InvalidDataException("The selected game needs the supported original mus.bnk.");
@@ -38,19 +39,8 @@ public static class ModBatch
                 try
                 {
                     string stem = Path.Combine(work.FullName, song.Id.ToString());
-                    string source;
-                    if (song.OriginalIntroPath != null || song.AudioPath.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
-                    {
-                        source = stem + ".wav";
-                        await DecodeAsync(settings, song.AudioPath, song.OriginalIntroPath, source, token);
-                    }
-                    else
-                    {
-                        source = stem + Path.GetExtension(song.AudioPath);
-                        await using var input = File.OpenRead(song.AudioPath);
-                        await using var snapshot = new FileStream(source, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                        await input.CopyToAsync(snapshot, token);
-                    }
+                    var snapshot = await SnapshotAsync(settings, song, stem, token);
+                    string source = snapshot.AudioPath;
                     var info = ReplacementAudioInspector.InspectFile(source, token).Metadata ??
                         throw new InvalidDataException("Invalid replacement audio.");
                     foreach (var loop in song.Loops) loop.Validate(checked((int)info.SampleCount));
@@ -68,7 +58,7 @@ public static class ModBatch
                     string part = stem + ".pak";
                     await OmegaStrikersPackage.CreateAsync(stem, settings.Bank, part, referenceHash, token, converted);
                     packages.Add(part);
-                    snapshots.Add(song with { AudioPath = source, OriginalIntroPath = null });
+                    snapshots.Add(snapshot);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -92,6 +82,8 @@ public static class ModBatch
             token.ThrowIfCancellationRequested();
             // Publish the complete, independently usable project first. A destination race must
             // never overwrite another user's Pak or leave a partial playable file.
+            GameFolders.CreateOutputDirectory(Path.GetDirectoryName(project)!);
+            SoundBankWriter.CheckNewDestination(project);
             File.Move(saved, project, false);
             try { File.Move(staged, output, false); }
             catch (IOException ex)
@@ -100,6 +92,25 @@ public static class ModBatch
             }
         }
         finally { work.Delete(true); }
+    }
+
+    internal static async Task<SongEdit> SnapshotAsync(ModSettings settings, SongEdit song, string stem,
+        CancellationToken token)
+    {
+        string source;
+        if (song.OriginalIntroPath != null || song.AudioPath.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
+        {
+            source = stem + ".wav";
+            await DecodeAsync(settings, song.AudioPath, song.OriginalIntroPath, source, token);
+        }
+        else
+        {
+            source = stem + Path.GetExtension(song.AudioPath);
+            await using var input = File.OpenRead(song.AudioPath);
+            await using var snapshot = new FileStream(source, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            await input.CopyToAsync(snapshot, token);
+        }
+        return song with { AudioPath = source, OriginalIntroPath = null };
     }
 
     internal static async Task<(int Split, int End)> DecodeAsync(ModSettings settings, string main,
