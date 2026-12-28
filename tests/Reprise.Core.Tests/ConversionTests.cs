@@ -35,16 +35,16 @@ public sealed class ConversionTests : IDisposable
     {
         string console = Path.Combine(root.FullName, "WwiseConsole.exe");
         string encoder = Path.Combine(root.FullName, "wav2wem.exe");
-        Assert.Equal(WemEncoder.Wav2Wem, SetupDiscovery.DefaultEncoder(null, null));
+        Assert.Equal(WemEncoder.Wav2Wem, SetupDiscovery.DefaultEncoder(null));
         File.WriteAllText(console, "not an executable");
         Assert.False(SetupDiscovery.IsAuthoringInstall(console));
         File.WriteAllText(Path.Combine(root.FullName, "Wwise.exe"), "");
         File.WriteAllText(Path.Combine(root.FullName, "AKBase.dll"), "");
-        Assert.Equal(WemEncoder.Wav2Wem, SetupDiscovery.DefaultEncoder(null, console));
+        Assert.Equal(WemEncoder.Wav2Wem, SetupDiscovery.DefaultEncoder(console));
         File.WriteAllText(encoder, "never execute");
         var found = SetupDiscovery.FindTools([root.FullName], []);
         Assert.Equal(encoder, found.Wav2Wem);
-        Assert.Equal(WemEncoder.Wav2Wem, SetupDiscovery.DefaultEncoder(found.Wav2Wem, found.Console));
+        Assert.Equal(WemEncoder.Wav2Wem, SetupDiscovery.DefaultEncoder(found.Console));
     }
 
     [Fact]

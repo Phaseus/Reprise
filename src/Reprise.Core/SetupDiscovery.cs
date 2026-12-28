@@ -73,6 +73,6 @@ public static class SetupDiscovery
         }
     }
 
-    public static WemEncoder DefaultEncoder(string? wav2wem, string? console) =>
-        !File.Exists(wav2wem) && IsAuthoringInstall(console) ? WemEncoder.WwiseConsole : WemEncoder.Wav2Wem;
+    public static WemEncoder DefaultEncoder(string? console) =>
+        IsAuthoringInstall(console) ? WemEncoder.WwiseConsole : WemEncoder.Wav2Wem;
 }

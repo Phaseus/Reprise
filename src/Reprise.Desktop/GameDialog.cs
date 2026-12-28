@@ -85,7 +85,7 @@ public sealed class GameDialog : Window
         WemEncoder? Choice() => encoder.SelectedIndex switch { 1 => WemEncoder.Wav2Wem, 2 => WemEncoder.WwiseConsole, _ => null };
         void RefreshEncoder()
         {
-            var selected = Choice() ?? SetupDiscovery.DefaultEncoder(Value(wav2wem), Value(console));
+            var selected = Choice() ?? SetupDiscovery.DefaultEncoder(Value(console));
             bool authoring = selected == WemEncoder.WwiseConsole;
             installWem.IsVisible = OperatingSystem.IsWindows() && !File.Exists(Value(wav2wem));
             launcher.IsVisible = OperatingSystem.IsWindows() && authoring && !File.Exists(Value(console));

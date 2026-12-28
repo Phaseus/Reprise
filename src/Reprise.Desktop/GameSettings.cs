@@ -8,7 +8,7 @@ public sealed record GameSettings(string Name, string Assets, string Profile, st
 {
     internal WemEncoder SelectedEncoder => OperatingSystem.IsLinux() ? WemEncoder.NativeVorbis :
         Encoder is WemEncoder.Wav2Wem or WemEncoder.WwiseConsole ? Encoder.Value :
-        SetupDiscovery.DefaultEncoder(Wav2Wem, Console);
+        SetupDiscovery.DefaultEncoder(Console);
     internal string PathFor(WemEncoder encoder) => encoder switch
     {
         WemEncoder.NativeVorbis => Ffmpeg,

@@ -116,7 +116,7 @@ audio tools and offers WinGet installs on Windows or portable decoder
 downloads on Linux. For Windows export without Wwise, choose **Install wav2wem** in **Game settings**
 when the encoder is missing. Confirm the GitHub download, then choose
 **Save and scan**. You can also browse to your own trusted copy.
-Automatic selection prefers wav2wem. See the
+Automatic selection prefers a detected Wwise Authoring installation and falls back to wav2wem. See the
 [encoder checks](docs/audio-conversion.md#phase-9-encoder-checks) before testing in game.
 Search by title or WEM ID.
 Select either part of a configured song and click **Set editor** to hear
