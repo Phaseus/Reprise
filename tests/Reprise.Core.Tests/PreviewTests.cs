@@ -116,6 +116,72 @@ public sealed class PreviewTests : IDisposable
     }
 
     [Fact]
+    public void AuditionOfShortLoopsPreservesRepeatCountAndResetsOnSeekOrModeChange()
+    {
+        var cursor = Cursor(RepeatMode.RepeatOnce);
+        Assert.Equal<short>([0, 1, 2, 3, 2], Read(cursor, 5));
+        cursor.SetAudition(true);
+        Assert.Equal<short>([2, 3, 2, 3, 2], Read(cursor, 5));
+        cursor.SetAudition(false);
+        Assert.Equal(3, cursor.Position);
+        Assert.Equal<short>([3, 4, 5], Read(cursor, 10));
+        cursor.SetAudition(true);
+        cursor.SetRegion(new("Changed", 1, 2, RepeatMode.Continuous));
+        Assert.Equal<short>([1, 1, 1], Read(cursor, 3));
+        cursor.Seek(3);
+        Assert.False(cursor.Auditioning);
+        Assert.Equal<short>([3, 4, 5], Read(cursor, 5));
+        cursor.SetAudition(true);
+        cursor.SetRegion(new("Off", 1, 2, RepeatMode.Off));
+        Assert.False(cursor.Auditioning);
+        Assert.Throws<InvalidOperationException>(() => cursor.SetAudition(true));
+    }
+
+    [Theory]
+    [InlineData(false, 5000)]
+    [InlineData(true, 0)]
+    public void LongAuditionIncludesExactSeamAndSeparatesExcerptsAcrossBuffers(bool full, int expectedReturn)
+    {
+        const int rate = 8000, end = 48000, side = 2 * rate;
+        byte[] pcm = Enumerable.Range(0, end + 3).SelectMany(i => BitConverter.GetBytes((short)(i % 20000))).ToArray();
+        var original = pcm.ToArray();
+        var cursor = new PreviewCursor(new(pcm, rate, 1, [], null));
+        cursor.SetRegion(new("Loop", 5000, end, RepeatMode.Continuous) { RepeatFromStart = full });
+        cursor.Seek(42);
+        cursor.SetAudition(true);
+        Assert.Equal(end - side, cursor.Position);
+        var before = Read(cursor, side);
+        Assert.Equal(0, before[0]);
+        Assert.Equal((end - 1) % 20000, before[^1]);
+        Assert.Equal(expectedReturn, cursor.Position);
+        var after = Read(cursor, side + 1);
+        Assert.Equal(expectedReturn, after[0]);
+        Assert.Equal(expectedReturn + 1, after[1]);
+        Assert.Equal(0, after[side - 1]);
+        Assert.Equal(0, after[side]);
+        Assert.All(Read(cursor, rate / 4 - 1), sample => Assert.Equal(0, sample));
+        Assert.Equal(end - side, cursor.Position);
+        cursor.SetAudition(false);
+        Assert.Equal(42, cursor.Position);
+        Assert.Equal(original, pcm);
+    }
+
+    [Fact]
+    public void AuditionRespectsFadesAndCompleteStereoFrames()
+    {
+        short[] samples = [100, -100, 200, -200, 300, -300];
+        var pcm = System.Runtime.InteropServices.MemoryMarshal.AsBytes(samples.AsSpan()).ToArray();
+        var cursor = new PreviewCursor(new(pcm, 8000, 2, [], null));
+        cursor.SetRegion(new("Loop", 1, 3, RepeatMode.Continuous));
+        cursor.SetFades(new(0, .25m));
+        cursor.SetAudition(true);
+        var output = new byte[13];
+        Assert.Equal(12, cursor.Read(output));
+        Assert.Equal<short>([200, -200, 0, 0, 200, -200],
+            System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(output.AsSpan(0, 12)).ToArray());
+    }
+
+    [Fact]
     public void OnceRepeatsOnlySelectedPartThenPlaysTail()
     {
         var cursor = Cursor(RepeatMode.RepeatOnce);

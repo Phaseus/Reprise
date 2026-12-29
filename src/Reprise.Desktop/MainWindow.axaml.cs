@@ -12,6 +12,8 @@ public partial class MainWindow : Window
     private bool updating;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private bool playing;
+    private bool reviewingClose;
+    private bool closeApproved;
     private GameSettings? profileGame;
     private IReadOnlyList<LibraryTrack>? profileLibrary;
 
@@ -22,18 +24,13 @@ public partial class MainWindow : Window
         GuideBar.DataContext = tutorial;
         tutorial.LessonChanged += ShowLesson;
         DataContext = Model;
-        SizeChanged += (_, e) =>
-        {
-            bool compact = e.NewSize.Height < 748;
-            Editor.RowSpacing = compact ? 10 : 18;
-            Editor.Margin = compact ? new(24, 10, 24, 8) : new(30, 20, 30, 16);
-            Art.Width = Art.Height = compact ? 76 : 102;
-        };
+        EditorScroll.SizeChanged += (_, _) => SizeEditor();
         Model.TimelineChanged += Timeline.InvalidateVisual;
         Model.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is null or nameof(Model.RegionIndex) or nameof(Model.Filtered))
                 Synchronize();
+            if (e.PropertyName is null or nameof(Model.ShowPair)) SizeEditor();
             if (e.PropertyName == null && tutorial.Active && !Model.IsWorking)
                 ShowLesson();
         };
@@ -84,18 +81,86 @@ public partial class MainWindow : Window
             _ = Model.CheckForUpdatesAsync();
             if (Model.IsFirstLaunch) await OfferTutorialAsync();
         };
-        Closing += async (_, e) =>
+        Closing += ReviewClose;
+        Closed += (_, _) => { timer.Stop(); Model.Dispose(); };
+    }
+
+    private void SizeEditor()
+    {
+        // Leave room for the extra rows when editing a paired replacement.
+        bool compact = EditorScroll.Bounds.Height < (Model.ShowPair || Model.ShowVolumeMatch ? 790 : 650);
+        Editor.RowSpacing = compact ? 10 : 18;
+        Editor.Margin = compact ? new(24, 10, 24, 8) : new(30, 20, 30, 16);
+        Art.Width = Art.Height = compact ? 76 : 102;
+        WavePanel.Padding = compact ? new(17, 9) : new(17, 15, 17, 14);
+        LoopPanel.Padding = compact ? new(20, 8) : new(20, 14);
+        LoopControls.Spacing = compact ? 6 : 11;
+    }
+
+    private async void ReviewClose(object? sender, WindowClosingEventArgs e)
+    {
+        if (closeApproved) return;
+        if (Model.Exporting) { Model.Cancel(); e.Cancel = true; return; }
+        if (reviewingClose) { e.Cancel = true; return; }
+        if (LibraryPage.IsVisible && Editor.IsKeyboardFocusWithin) Timeline.Focus();
+        var editor = ConfigPage.Content as ProfileEditor;
+        if (!Model.IsWorking && !Model.HasPendingProjects && editor is not { Busy: true } && editor is not { HasChanges: true }) return;
+        e.Cancel = true;
+        reviewingClose = true;
+        try
         {
-            if (Model.Exporting) { Model.Cancel(); e.Cancel = true; return; }
-            if (ConfigPage.Content is ProfileEditor editor && (editor.Busy || editor.HasChanges))
+            await Task.Yield();
+            await Model.StopLoadingAsync();
+            if (Model.IsWorking) return;
+            if (Model.Playing) Model.TogglePlay();
+            if (!await Model.ReviewProjectsAsync(AskAboutProjectAsync,
+                project => SaveProjectAsync(project.Target, project))) return;
+            if (editor != null && (editor.Busy || editor.HasChanges))
             {
-                e.Cancel = true;
                 Sections.SelectedIndex = 1;
                 await editor.RequestCloseAsync();
-                if (ConfigPage.Content == null) Close();
+                if (ConfigPage.Content != null) return;
+            }
+            closeApproved = true;
+            Close();
+        }
+        catch (Exception ex) { closeApproved = false; Model.Status = ex.Message; }
+        finally { reviewingClose = false; }
+    }
+
+    private Task<CloseChoice> AskAboutProjectAsync(PendingProject project)
+    {
+        string count = project.ChangedTracks.Length == 1 ? "1 changed track" : $"{project.ChangedTracks.Length} changed tracks";
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        var discard = new Button { Content = "Discard" };
+        var save = new Button { Content = project.Target == null ? "Save as…" : "Save",
+            IsDefault = true, IsEnabled = project.SaveIssue == null, Classes = { "primary" } };
+        var dialog = new Window
+        {
+            Title = "Unsaved changes", Width = 460, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new(22), Spacing = 14,
+                Children =
+                {
+                    new TextBlock { Text = $"Save changes to {project.Title} before closing?", FontSize = 18,
+                        FontWeight = Avalonia.Media.FontWeight.SemiBold, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    new TextBlock { Text = $"{project.Game.Name}   ·   {count}",
+                        TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    new ScrollViewer { MaxHeight = 180, Content = new TextBlock {
+                        Text = string.Join(Environment.NewLine, project.ChangedTracks), TextWrapping = Avalonia.Media.TextWrapping.Wrap } },
+                    new TextBlock { Text = project.SaveIssue ?? project.Target ?? "Choose a name for this private project.",
+                        Classes = { "hint" }, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10,
+                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Children = { cancel, discard, save } }
+                }
             }
         };
-        Closed += (_, _) => { timer.Stop(); Model.Dispose(); };
+        cancel.Click += (_, _) => dialog.Close(CloseChoice.Cancel);
+        discard.Click += (_, _) => dialog.Close(CloseChoice.Discard);
+        save.Click += (_, _) => dialog.Close(CloseChoice.Save);
+        return dialog.ShowDialog<CloseChoice>(this);
     }
 
     private void Synchronize()
@@ -123,6 +188,14 @@ public partial class MainWindow : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (!e.Handled && e.Key == Key.S && e.KeyModifiers == KeyModifiers.Control &&
+            (LibraryPage.IsVisible || ProjectsPage.IsVisible) && !reviewingClose)
+        {
+            e.Handled = true;
+            if (LibraryPage.IsVisible && Editor.IsKeyboardFocusWithin) Timeline.Focus();
+            SaveProject(this, e);
+            return;
+        }
         if (!LibraryPage.IsVisible || e.Handled || e.Source is TextBox or ComboBox || Model.Exporting) return;
         if (Model.HasAudio && e.Key is Key.Add or Key.OemPlus)
         {
@@ -194,29 +267,8 @@ public partial class MainWindow : Window
             ? "This will discard unsaved changes for the current game. Choose Keep current edits to save a copy first."
             : "Opening this mod replaces current edits for these songs.", titles);
 
-    private Task<bool> ConfirmEdits(string action, string message, string titles, string cancelText = "Keep current edits")
-    {
-        var cancel = new Button { Content = cancelText, IsCancel = true };
-        var replace = new Button { Content = action };
-        var dialog = new Window
-        {
-            Title = action + "?", Width = 440, SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel
-            {
-                Margin = new Avalonia.Thickness(20), Spacing = 14,
-                Children =
-                {
-                    new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                    new ScrollViewer { MaxHeight = 250, Content = new TextBlock { Text = titles, TextWrapping = Avalonia.Media.TextWrapping.Wrap } },
-                    new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10, Children = { cancel, replace } }
-                }
-            }
-        };
-        cancel.Click += (_, _) => dialog.Close(false);
-        replace.Click += (_, _) => dialog.Close(true);
-        return dialog.ShowDialog<bool>(this);
-    }
+    private Task<bool> ConfirmEdits(string action, string message, string titles, string cancelText = "Keep current edits") =>
+        ExportDialog.ConfirmEditsAsync(this, action, message, titles, cancelText);
 
     private Task LoadImport(string path)
     {
@@ -293,32 +345,37 @@ public partial class MainWindow : Window
     private async void SaveProjectAs(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         await SaveProjectAsync(null);
 
-    private async Task SaveProjectAsync(string? target)
+    private async Task<bool> SaveProjectAsync(string? target, PendingProject? closing = null)
     {
-        if (!Model.CanExport) return;
+        var game = closing?.Game ?? Model.Game;
+        if (game == null || Model.IsWorking || closing == null && !Model.CanExport) return false;
         try
         {
-            string name = Model.ProjectTitle;
+            string name = closing?.Title ?? Model.ProjectTitle;
             if (target == null)
             {
-                var dialog = new ExportDialog(Model.ExportDirectory,
-                    Model.SaveTarget == null ? Model.SuggestedModName : name, projectOnly: true);
-                if (await dialog.ShowDialog<string?>(this) is not { } chosen) return;
+                string directory = GameFolders.Output(AppFolders.Root, game.Output, game.Name);
+                var dialog = new ExportDialog(directory,
+                    closing != null || Model.SaveTarget == null ? Model.SuggestedModName : name, projectOnly: true);
+                if (await dialog.ShowDialog<string?>(this) is not { } chosen) return false;
                 name = chosen;
-                target = ModProject.ExistingProject(Model.ExportDirectory, name);
+                target = ModProject.ExistingProject(directory, name);
                 if (target != null && !await ConfirmEdits("Overwrite project",
                     "Replace the saved project below with your current edits? The previous version will be lost. Any exported Pak stays unchanged.",
-                    target, "Cancel")) return;
+                    target, "Cancel")) return false;
             }
-            if (!await Model.SaveProjectAsync(name, target)) return;
+            if (!await Model.SaveProjectAsync(game, name, target)) return false;
+            if (game != Model.Game || !ProjectsPage.IsVisible) return true;
             string saved = Model.Status;
             await Model.RefreshProjectsAsync();
             if (Model.ProjectMessage == "") Model.Status = saved;
+            return true;
         }
         catch (Exception ex)
         {
             Model.Status = ex.Message;
             await ExportDialog.ShowResultAsync(this, null, $"{ex.Message}\n\nYour edits are still open.", [], projectOnly: true);
+            return false;
         }
     }
 
@@ -391,6 +448,9 @@ public partial class MainWindow : Window
     private async void OpenSet(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.OpenSetAsync();
     private async void CloseSet(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.CloseSetAsync();
     private void PartIntro(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Model.Seek(0);
+    private void ZoomIn(object? sender, Avalonia.Interactivity.RoutedEventArgs e) { Model.Zoom(1); Timeline.Focus(); }
+    private void ZoomOut(object? sender, Avalonia.Interactivity.RoutedEventArgs e) { Model.Zoom(-1); Timeline.Focus(); }
+    private void FitTrack(object? sender, Avalonia.Interactivity.RoutedEventArgs e) { Model.FitWaveform(); Timeline.Focus(); }
     private void PartTheme(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Model.Seek(Model.Split);
     private void Transition(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
@@ -406,6 +466,11 @@ public partial class MainWindow : Window
     }
     private async void Next(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.MoveAsync(1);
     private void PlayPause(object? sender, Avalonia.Interactivity.RoutedEventArgs e) { Model.TogglePlay(); Timeline.Focus(); }
+    private void ToggleAudition(object? sender, Avalonia.Interactivity.RoutedEventArgs e) { Model.ToggleAudition(); Timeline.Focus(); }
+    private async void MatchVolume(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.ToggleVolumeMatchAsync();
+    private async void SnapStart(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.SuggestLoopAsync(LoopAction.SnapStart);
+    private async void SnapEnd(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.SuggestLoopAsync(LoopAction.SnapEnd);
+    private async void ImproveLoop(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.SuggestLoopAsync(LoopAction.Improve);
     private void PlaceStart(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         Model.PlacePoint(true);
@@ -433,7 +498,7 @@ public partial class MainWindow : Window
         {
             if (Model.Playing) Model.TogglePlay();
             var dialog = new ReconcileDialog(Model.OriginalBank, Model.ExportDirectory, Model.MusicTitle,
-                tutorial.Active && tutorial.Current.Topic == TutorialTopic.Reconcile);
+                Model.Game!.Vgmstream, Model.Volume, tutorial.Active && tutorial.Current.Topic == TutorialTopic.Reconcile);
             if (await dialog.ShowDialog<string?>(this) is { } output)
                 Model.Status = $"Verified combined package   ·   {output}";
         }
@@ -450,9 +515,9 @@ public partial class MainWindow : Window
             var dialog = new ExportDialog(Model.ExportDirectory, Model.SuggestedModName, items: items);
             if (await dialog.ShowDialog<string?>(this) is not { } name) return;
             var selected = items.Where(item => dialog.SelectedSongs.Contains(item.Edit)).ToArray();
-            if (await Model.ExportAsync(name, dialog.SelectedSongs) is { } output)
-                await ExportDialog.ShowResultAsync(this, output,
-                    $"Private project saved at {ModProject.CompanionPath(output)}\n\nPak with {selected.Length} song(s)", selected);
+            if (await Model.ExportAsync(name, dialog.SelectedSongs, dialog.Overwrite) is { } result)
+                await ExportDialog.ShowResultAsync(this, result.Package,
+                    $"Private project saved at {result.Project}\n\nPak with {selected.Length} song(s)", selected);
         }
         catch (Exception ex)
         {

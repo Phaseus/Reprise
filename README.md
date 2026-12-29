@@ -5,7 +5,8 @@ Reprise is an independent, open-source project aimed at making music replacement
 accessible while preserving looping and interactive playback. Phase 8 adds
 **Reprise Desktop** for Windows x64. Browse tracks by title or ID, audition
 replacement audio, edit loops and export selected songs as one Omega Strikers
-Pak. Use **Save** to update the open project or name an untitled draft.
+Pak. Use **Save** or **Ctrl+S** to update the open project or name an untitled draft.
+Reprise prompts for each game's unsaved edits when closing.
 Use **Projects** to save under another name, start fresh or
 switch between saved projects. Each **Reprise Project** and **Unreal Archive**
 shows its own file size. **Import** starts a new, unsaved project from
@@ -15,8 +16,10 @@ they contain full audio sources. Installation remains manual.
 
 ## Before You Begin
 
-This software requires extracting the game audio yourself. You can do so via [FModel](https://github.com/4sval/FModel). 
-You may need a Mappings.usmap file in order to decrypt a game's pak file. For Omega Strikers, You can acquire it via the [Omega Strikers Modding Discord server](https://discord.gg/3MWZDfvExh) under the ```#resources``` channel.
+Follow the [Reprise quick start](docs/quick-start.md) to extract Unreal Engine
+audio with FModel, replace a track, set a loop and export your first mod.
+**Omega Strikers requires a UE mappings file (`.usmap`) before you use FModel.**
+Get it from `#resources` in the [Omega Strikers Modding Discord](https://discord.gg/3MWZDfvExh).
 
 To create a mod, install FFmpeg in **Game settings**. Reprise decodes
 supported MP3, Ogg Vorbis and WAV replacements before encoding. Windows
@@ -121,9 +124,18 @@ Automatic selection prefers a detected Wwise Authoring installation and falls ba
 Search by title or WEM ID.
 Select either part of a configured song and click **Set editor** to hear
 both together. Drop one complete MP3, Ogg Vorbis or WAV file to replace
-the pair. Use **Hear transition** and **Hear repeat** to audition boundaries.
+the pair. **Match original volume** uses FFmpeg to compare the whole
+replacement with the original and applies one gain change to preview and export.
+Use **Hear transition** to check the handoff and **Audition loop** to
+hear the return at B repeatedly.
 
-Drag **A** and **B**, scroll over a handle, or use **+ Place at playhead**.
+Scroll on the waveform to zoom, Shift-drag to pan and choose **Fit**
+to see the whole track. Drag **A** and **B**, scroll over a handle for
+fine adjustments, or use **+ Place at playhead**.
+Open [**Loop Assistant**](docs/desktop.md#loop-assistant) to snap either
+point to a zero crossing, try **Improve loop** or preview a short
+crossfade. Use **Hear suggestion**, then **Accept** or **Revert**.
+
 For supported single-song replacements, pause at A and select **Create
 intro** to try experimental single-WEM looping. Choose whether to repeat
 A–B or include the opening on each pass. Existing pairs also support
@@ -136,8 +148,9 @@ during development and beside the executable in standalone copies. See the
 [desktop guide](docs/desktop.md) for tool paths, output and limitations.
 
 Use **Mod Reconciler** in the library to combine compatible Omega
-Strikers Pak v3 audio mods and choose which replacement to keep for
-each conflicting WEM. See [compatibility and usage](docs/desktop.md#mod-reconciler).
+Strikers Pak v3 audio mods. Use **Preview** with vgmstream to hear
+each version before choosing which one to keep for a conflicting WEM.
+See [compatibility and usage](docs/desktop.md#mod-reconciler).
 
 ## Package desktop releases
 

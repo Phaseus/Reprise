@@ -107,6 +107,64 @@ dotnet run --project src/Reprise.Cli -- inspect "path/to/TestOutput/full-song/mu
    Failure or cancellation triggers staging cleanup. A process crash can
    leave a temporary directory ending in `.tmp`.
 
+## Loop crossfades
+
+The desktop editor stores the requested crossfade in whole milliseconds
+on each custom loop. Missing or zero values disable it. Preview and
+conversion round the duration once at their respective PCM rates, with
+half frames rounded up. The overlap N is capped at `(B − R) / 2` frames,
+where R is the actual return frame. Fewer than two overlap frames disable the effect.
+
+The final N frames before the exclusive B blend into the N frames just
+before R. A negative incoming frame index i maps to −i−1, reflecting the
+opening when the available lead-in is shorter than the blend. Overlap
+progress t runs from 0 to 1 inclusive. The incoming weight is
+`t²(3 − 2t)` and the outgoing weight is its complement. Both channels use
+the same weights. The mixer rounds to PCM16 before applying fades and
+the volume adjustment. Conversion reads a bounded window of resampled
+audio before writing the parts. The blend preserves the sample count,
+playlist split and return point. Encoded WEMs contain the blended tail.
+
+The assistant compares the sample step from B−1 to R with the step on
+each side. The largest absolute difference across the channels, divided
+by 32768, estimates the discontinuity. The preview labels values under
+0.01 low, under 0.05 medium and the remainder high. These are heuristic
+thresholds before encoding. The search uses raw PCM and slightly favors
+smaller moves. It keeps the original return route and limits changes
+in repeat length to 50% during **Improve loop**.
+
+## Original volume matching
+
+The optional desktop action measures the original and replacement PCM16
+with FFmpeg's loudnorm filter. It reads the EBU R128 integrated input
+loudness in LUFS and true peak in dBTP from the JSON report. Mono is
+measured as dual mono. Processing uses the complete sources before
+fades, loop trims or output resampling. The filter's audio output is
+discarded. The app stages one decoded input at a time in a temporary
+directory and removes it after analysis.
+
+The requested gain in dB equals original LUFS minus replacement LUFS.
+The applied gain is the smallest of that difference, 24 dB and
+−1 dBTP minus the replacement true peak. The ceiling leaves headroom
+and the boost cap limits amplification of near-silent audio. Silent or
+unmeasurable sources and clips shorter than 400 ms cannot be matched.
+Preview and export multiply by `10^(gainDb / 20)` together with the
+linear fades, then round to PCM16 with saturation. The same scalar
+applies across channels and the intro/theme split. Export uses the
+decoded target format. Resampling, channel mixing and lossy encoding
+can affect the final loudness and peak.
+
+Each matched project entry stores its three input measurements alongside
+the unprocessed source. Entries without those fields use unity gain.
+Reopening a project restores the match without running the analysis again.
+An imported Pak contains only the processed audio.
+
+In a local Round One test, a 28-second synthetic stereo clip measured
+−32.56 LUFS against the original pair's −8.74 LUFS. Reprise applied
++23.82 dB, split the clip at 6 seconds and trimmed it at 26 seconds.
+The two native Vorbis WEMs decoded from the exported Pak measured
+−8.65 LUFS together. This checks one export before in-game mixing.
+
 ## Native Linux WEM export
 
 Reprise runs FFmpeg with `-c:a libvorbis -q:a 9` on each staged PCM16 WAV.

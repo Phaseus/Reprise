@@ -11,6 +11,9 @@ public sealed record SongEdit(uint Id, uint? IntroId, string AudioPath, int Sele
     [System.Text.Json.Serialization.JsonIgnore]
     public string? OriginalIntroPath { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public VolumeMatch? VolumeMatch { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public LoopRegion? Selected => Selection == 0 ? null : Loops[Selection - 1];
 
@@ -20,9 +23,11 @@ public sealed record SongEdit(uint Id, uint? IntroId, string AudioPath, int Sele
             Selection < 0 || Selection > Loops.Length)
             throw new InvalidDataException($"Invalid source or loop selection for {Id}.");
         Fades.Validate();
+        VolumeMatch?.Validate();
         foreach (var region in Loops)
             if (region == null || region.Name == null || region.Name.Length > 100 ||
-                region.Start < 0 || region.Start >= region.End || !Enum.IsDefined(region.Mode))
+                region.Start < 0 || region.Start >= region.End || !Enum.IsDefined(region.Mode) ||
+                region.CrossfadeMs is < 0 or > LoopRegion.MaxCrossfadeMs)
                 throw new InvalidDataException($"Invalid loop on {Id}.");
     }
 }

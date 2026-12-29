@@ -1,8 +1,10 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Reprise.Core;
 
 namespace Reprise.Desktop;
@@ -19,19 +21,32 @@ internal sealed class ReconcileDialog : Window
     private readonly string bank;
     private readonly string directory;
     private readonly Func<uint, string> title;
+    private readonly string vgmstream;
+    private readonly ReconcilerPlayback playback;
+    private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private readonly TextBlock nowPlaying = new() { TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeight.SemiBold };
+    private readonly Button playPause = new() { MinWidth = 72, Classes = { "active" } };
+    private readonly Slider progress = new() { Minimum = 0 };
+    private readonly TextBlock elapsed = new() { Classes = { "hint" } };
+    private readonly Border transport = new() { IsVisible = false, Classes = { "panel" }, Padding = new(12, 8) };
+    private bool updatingProgress;
+    private string summary = "";
     private MusicReconciler? session;
     private CancellationTokenSource? operation;
 
-    public ReconcileDialog(string bank, string directory, Func<uint, string> title, bool showTutorial = false)
+    public ReconcileDialog(string bank, string directory, Func<uint, string> title, string vgmstream,
+        double volume, bool showTutorial = false)
     {
         (this.bank, this.directory, this.title) = (bank, directory, title);
+        this.vgmstream = vgmstream;
+        playback = new(volume);
         Title = "Mod Reconciler";
-        Width = 720;
-        Height = 580;
-        MinWidth = 540;
-        MinHeight = 400;
+        Width = 760;
+        Height = 660;
+        MinWidth = 580;
+        MinHeight = 540;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var layout = new Grid { Margin = new Thickness(22), RowDefinitions = new("Auto,Auto,*,Auto,Auto"), RowSpacing = 16 };
+        var layout = new Grid { Margin = new Thickness(22), RowDefinitions = new("Auto,Auto,*,Auto,Auto,Auto"), RowSpacing = 12 };
         void Add(Control control, int row)
         {
             Grid.SetRow(control, row);
@@ -53,10 +68,12 @@ internal sealed class ReconcileDialog : Window
         actions.Children.Add(toggle);
         Add(new StackPanel { Spacing = 8, Children = { actions, guide } }, 1);
         Add(new ScrollViewer { Content = rows }, 2);
+        BuildTransport();
+        Add(transport, 3);
         status.Text = "Select two or more Omega Strikers audio mods together. Only uncompressed Pak v3 audio packages are supported.";
-        Add(status, 3);
+        Add(status, 4);
         Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8, Children = { cancel, save } }, 4);
+            Spacing = 8, Children = { cancel, save } }, 5);
         Content = layout;
         open.Click += async (_, _) => await RunAsync(LoadModsAsync);
         save.Click += async (_, _) => await RunAsync(ExportAsync);
@@ -67,7 +84,97 @@ internal sealed class ReconcileDialog : Window
             e.Cancel = true;
             operation.Cancel();
         };
-        Closed += (_, _) => session?.Dispose();
+        Closed += (_, _) =>
+        {
+            clock.Stop();
+            playback.Dispose();
+            session?.Dispose();
+        };
+    }
+
+    private void BuildTransport()
+    {
+        var stop = new Button { Content = "Stop" };
+        var volume = new Slider { Minimum = 0, Maximum = 100, Value = playback.Volume, Width = 80 };
+        AutomationProperties.SetName(progress, "Preview position");
+        AutomationProperties.SetName(volume, "Preview volume");
+        var controls = new Grid { ColumnDefinitions = new("Auto,Auto,*,Auto,Auto,Auto"), ColumnSpacing = 8 };
+        var label = new TextBlock { Text = "Vol", Classes = { "hint" } };
+        Control[] items = [playPause, stop, progress, elapsed, label, volume];
+        for (int i = 0; i < items.Length; i++)
+        {
+            Grid.SetColumn(items[i], i);
+            controls.Children.Add(items[i]);
+        }
+        transport.Child = new StackPanel { Spacing = 4, Children = { nowPlaying, controls } };
+        clock.Tick += (_, _) => UpdateTransport();
+        playPause.Click += (_, _) => TogglePlayback();
+        stop.Click += (_, _) => StopPreview();
+        volume.ValueChanged += (_, _) => playback.Volume = volume.Value;
+        progress.ValueChanged += (_, _) =>
+        {
+            if (updatingProgress) return;
+            playback.Seek((int)Math.Round(progress.Value));
+            elapsed.Text = playback.Time;
+        };
+    }
+
+    private void UpdateTransport()
+    {
+        updatingProgress = true;
+        progress.Maximum = playback.Frames;
+        progress.Value = playback.Position;
+        updatingProgress = false;
+        elapsed.Text = playback.Time;
+        playPause.Content = playback.Playing ? "Pause" : "Play";
+        if (!playback.Playing) clock.Stop();
+    }
+
+    private void TogglePlayback()
+    {
+        try
+        {
+            playback.TogglePlay();
+            if (playback.Playing) clock.Start();
+            status.Text = summary;
+        }
+        catch (Exception ex) { status.Text = $"Audio device unavailable. {ex.Message}"; }
+        finally { UpdateTransport(); }
+    }
+
+    private void StopPreview()
+    {
+        clock.Stop();
+        transport.IsVisible = false;
+        playback.Stop();
+    }
+
+    private async Task<string?> PreviewAsync(MusicOption option, CancellationToken token)
+    {
+        if (session is not { } current) return null;
+        status.Text = $"Decoding {option.Id}.wem from {Path.GetFileName(option.Package)}…";
+        var clip = await Task.Run(() => current.PreviewAsync(option, vgmstream, token), token);
+        token.ThrowIfCancellationRequested();
+        playback.Load(option, clip, error => status.Text = error);
+        progress.SmallChange = clip.Rate;
+        progress.LargeChange = 5 * clip.Rate;
+        nowPlaying.Text = $"WEM preview   ·   {title(option.Id)}   ·   {Path.GetFileName(option.Package)}";
+        ToolTip.SetTip(nowPlaying, option.Package);
+        transport.IsVisible = true;
+        TogglePlayback();
+        return null;
+    }
+
+    private Grid PreviewRow(MusicOption option, string description)
+    {
+        var play = new Button { Content = "Preview", Padding = new(11, 6), Classes = { "active" } };
+        AutomationProperties.SetName(play, $"Preview {title(option.Id)} from {Path.GetFileName(option.Package)}");
+        play.Click += async (_, _) => await RunAsync(token => PreviewAsync(option, token));
+        var text = new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap };
+        Grid.SetColumn(text, 1);
+        var row = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 10, Children = { play, text } };
+        ToolTip.SetTip(text, option.Package);
+        return row;
     }
 
     private void UpdateGuide()
@@ -78,6 +185,8 @@ internal sealed class ReconcileDialog : Window
 
     private async Task RunAsync(Func<CancellationToken, Task<string?>> action)
     {
+        if (operation != null) return;
+        StopPreview();
         using var op = new CancellationTokenSource();
         operation = op;
         open.IsEnabled = save.IsEnabled = rows.IsEnabled = false;
@@ -140,6 +249,8 @@ internal sealed class ReconcileDialog : Window
             if (conflict)
             {
                 conflicts++;
+                foreach (var option in options)
+                    panel.Children.Add(PreviewRow(option, Label(option)));
                 var picker = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch,
                     PlaceholderText = "Conflict — choose which version to keep",
                     ItemsSource = options.Select(o => $"{Label(o)}   ·   {Path.GetDirectoryName(o.Package)}").ToArray() };
@@ -154,11 +265,12 @@ internal sealed class ReconcileDialog : Window
             else
             {
                 choices[group.Key] = options[0].Package;
-                panel.Children.Add(new TextBlock { Text = string.Join("\n", options.Select(Label)), TextWrapping = TextWrapping.Wrap });
+                panel.Children.Add(PreviewRow(options[0], string.Join("\n", options.Select(Label))));
             }
             rows.Children.Add(panel);
         }
-        status.Text = $"{session.Options.Select(o => o.Id).Distinct().Count()} audio files   ·   {conflicts} conflicts. Keep linked full-song parts together.";
+        summary = $"{session.Options.Select(o => o.Id).Distinct().Count()} audio files   ·   {conflicts} conflicts. Preview plays one WEM without bank timing. Keep linked parts together.";
+        status.Text = summary;
         return null;
     }
 
@@ -166,14 +278,15 @@ internal sealed class ReconcileDialog : Window
     {
         if (session == null) return null;
         if (session.Options.Any(o => !choices.ContainsKey(o.Id))) throw new InvalidDataException("Choose a version for every conflict.");
-        var dialog = new ExportDialog(directory, $"Combined_{DateTime.Now:yyyyMMdd_HHmmss}", combined: true);
+        var dialog = new ExportDialog(directory, $"Combined_{DateTime.Now:yyyyMMdd_HHmmss}", combined: true,
+            inputPackages: session.Options.Select(o => o.Package).ToHashSet(StringComparer.OrdinalIgnoreCase));
         if (await dialog.ShowDialog<string?>(this) is not { } name) return null;
         status.Text = "Building and checking the combined package…";
         return await Task.Run(async () =>
         {
-            Directory.CreateDirectory(directory);
-            string output = OmegaStrikersPackage.ModPaths(directory, name).Package;
-            await session.WriteAsync(output, choices, token);
+            GameFolders.CreateOutputDirectory(directory);
+            string output = OmegaStrikersPackage.ModPaths(directory, name, allowExistingPackage: dialog.Overwrite != null).Package;
+            await session.WriteAsync(output, choices, token, dialog.Overwrite);
             return output;
         }, token);
     }

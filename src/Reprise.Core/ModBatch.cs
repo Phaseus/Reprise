@@ -7,20 +7,20 @@ public sealed record ModSettings(string Bank, string Assets, string Ffmpeg, stri
 
 public static class ModBatch
 {
-    public static Task ExportAsync(ModSettings settings, IReadOnlyList<SongEdit> songs, string package,
-        IProgress<string>? progress, CancellationToken token) =>
+    /// <summary>Returns the path to the newly saved private project.</summary>
+    public static Task<string> ExportAsync(ModSettings settings, IReadOnlyList<SongEdit> songs, string package,
+        IProgress<string>? progress, CancellationToken token, PakOverwrite? overwrite = null) =>
         ExportAsync(settings, songs, package, progress, token, OmegaStrikersPackage.OriginalSha256,
-            new AudioConversionTools(settings.Ffmpeg, settings.EncoderPath, settings.Encoder));
+            new AudioConversionTools(settings.Ffmpeg, settings.EncoderPath, settings.Encoder), overwrite);
 
-    internal static async Task ExportAsync(ModSettings settings, IReadOnlyList<SongEdit> songs, string package,
-        IProgress<string>? progress, CancellationToken token, string referenceHash, IAudioConversionTools tools)
+    internal static async Task<string> ExportAsync(ModSettings settings, IReadOnlyList<SongEdit> songs, string package,
+        IProgress<string>? progress, CancellationToken token, string referenceHash, IAudioConversionTools tools,
+        PakOverwrite? overwrite = null)
     {
         ModProject.ValidateSet(songs);
         string output = Path.GetFullPath(package);
-        string project = ModProject.CompanionPath(output);
-        OmegaStrikersPackage.CheckDestination(output, "");
-        SoundBankWriter.CheckNewDestination(Path.ChangeExtension(output, ".reprise"));
-        if (Path.Exists(project)) throw new IOException($"Project already exists. Choose a new name: {project}");
+        OmegaStrikersPackage.CheckDestination(output, "", overwrite);
+        string project = ProjectDestination(output, overwrite != null, token);
         await using var original = File.OpenRead(settings.Bank);
         if (Convert.ToHexString(await SHA256.HashDataAsync(original, token)) != referenceHash)
             throw new InvalidDataException("The selected game needs the supported original mus.bnk.");
@@ -53,7 +53,8 @@ public static class ModBatch
                     }
                     bool full = song.IntroId != null && (selected == null ? song.RepeatFull : selected.ReturnFrame == 0);
                     var request = new ConversionRequest(settings.Bank, song.Id, source, stem, settings.Ffmpeg,
-                        settings.EncoderPath, song.IntroId, full, settings.Assets, selected, song.Fades, settings.Encoder);
+                        settings.EncoderPath, song.IntroId, full, settings.Assets, selected, song.Fades, settings.Encoder,
+                        song.VolumeMatch);
                     var converted = await ReplacementConverter.ConvertAsync(request, tools, token);
                     string part = stem + ".pak";
                     await OmegaStrikersPackage.CreateAsync(stem, settings.Bank, part, referenceHash, token, converted);
@@ -80,18 +81,33 @@ public static class ModBatch
             await ModProject.WriteAsync(saved, referenceHash, hash, snapshots, token);
             await ModProject.ReadAsync(saved, referenceHash, hash, null, token);
             token.ThrowIfCancellationRequested();
-            // Publish the complete, independently usable project first. A destination race must
-            // never overwrite another user's Pak or leave a partial playable file.
+            // An overwrite applies only to the Pak. Preserve all earlier editable sources.
+            overwrite?.Check(output);
             GameFolders.CreateOutputDirectory(Path.GetDirectoryName(project)!);
             SoundBankWriter.CheckNewDestination(project);
             File.Move(saved, project, false);
-            try { File.Move(staged, output, false); }
-            catch (IOException ex)
+            try { OmegaStrikersPackage.Publish(staged, output, overwrite); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 throw new IOException($"Project saved at {project}. Could not publish the Pak. {ex.Message}", ex);
             }
+            return project;
         }
         finally { work.Delete(true); }
+    }
+
+    private static string ProjectDestination(string package, bool replacing, CancellationToken token)
+    {
+        string original = ModProject.CompanionPath(package);
+        string path = original;
+        int number = 2;
+        while (Path.Exists(path) || Path.Exists(Path.Combine(Path.GetDirectoryName(package)!, Path.GetFileName(path))))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!replacing) throw new IOException("A project with this name exists. Choose another name.");
+            path = Path.Combine(Path.GetDirectoryName(original)!, $"{Path.GetFileNameWithoutExtension(original)} ({number++}).reprise");
+        }
+        return path;
     }
 
     internal static async Task<SongEdit> SnapshotAsync(ModSettings settings, SongEdit song, string stem,

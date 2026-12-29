@@ -160,6 +160,32 @@ Under WSLg, check that `PULSE_SERVER` points at the WSLg socket.
 The Linux player requests 50 ms of buffering. The playhead tracks frames
 submitted for playback and can lead the audible output by the device latency.
 
+## Match original volume
+
+With a replacement selected, choose **Match original volume**. Reprise
+compares the loudness of the complete original and replacement before
+fades or trimming at B. For a paired replacement it measures the joined
+original intro and theme. Both parts get the same gain, preserving the
+balance between them. A theme-only import uses just the original theme.
+
+The editor shows the gain in dB and the two input loudness readings in
+LUFS. A negative gain turns the replacement down. Reprise limits the gain
+for peak headroom and caps boosts at 24 dB. If a limit applies, the result
+can be quieter than the original. See [measurement and limits](audio-conversion.md#original-volume-matching).
+Game mixing, fades, trimming and encoding can also change what you hear.
+
+Matching starts off for each new replacement. Applying or removing a
+match pauses playback. Compare **Original** and **Replacement** at the
+same player volume. **Remove match** restores the unadjusted level.
+The adjustment applies to the replacement in normal playback, loop
+auditioning and export. It stays with the private project. The source
+files, waveform and player volume slider stay unchanged.
+
+Matching requires FFmpeg with the loudnorm filter and readable originals.
+Vorbis WEMs need vgmstream. A missing original, silence, audio shorter
+than 400 ms or cancellation leaves the level unchanged. Use the footer
+to cancel. If you replace a file on disk, import it again and remeasure.
+
 ## Fades
 
 Set **Fade in (ms)** and **Fade out (ms)** independently from 0 to
@@ -183,6 +209,15 @@ Import or drop a single MP3, Ogg Vorbis or WAV. Switch between **Original**
 and **Replacement** to compare. You can preview a standalone audio file
 without a bank if the required decoder is available.
 
+Scroll over the waveform to zoom around the pointer, down to a 20 ms
+view on longer clips. Over A or B, hold Ctrl to zoom instead of moving
+the point. The **−** and **+** buttons zoom around the playhead when
+visible. Drag the pan slider, Shift-drag or middle-drag the waveform,
+or use Shift+wheel to move along the track. **Fit** restores the full view.
+With the waveform focused, use Ctrl+plus or Ctrl+minus to zoom, Page Up
+or Page Down to pan half a view, and Home to fit. Zooming and panning
+leave the playhead, loop and saved project unchanged.
+
 **Set editor** is available from either member of a supported pair.
 It joins the original intro and theme in memory if both are available
 with matching formats and a valid intro length. Each part button seeks
@@ -190,6 +225,15 @@ to its start. **Hear transition** starts three seconds before the handoff.
 **Hear repeat** starts up to three seconds before the active loop end.
 For **Game loop**, the handoff marker follows the original intro duration rounded to the
 nearest frame of the selected audio. The original files stay separate.
+
+**Audition loop** repeatedly plays the two seconds leading up to B and
+the two seconds after the return to A or the beginning. A brief pause
+separates previews. Short loops of four seconds or less play intact.
+The editor applies the current fades, crossfade and volume match. Adjusting a
+handle restarts the audition at the new boundary. **Stop audition** or
+pause to restore the previous position. Seeking resumes normal playback
+at the chosen position. Auditioning works in **Continuous** and **Repeat
+once** without consuming a repeat or changing the export.
 
 For a paired replacement, import the **whole song** from the set editor.
 The default repeats just the theme. **Intro → Loop → Intro** moves the return
@@ -222,6 +266,43 @@ A configured playlist boundary or WEM sample loop can provide the initial
 region. Other tracks start with repeat off. Select the first region
 to restore the preset. The player does not emulate
 game commands, speed curves, conditional transitions or encoder artifacts.
+
+## Loop Assistant
+
+Set rough A and B points, then open **Loop Assistant** below the waveform.
+The assistant looks near those points. Choose the beat or phrase yourself.
+
+1. Set **Range (ms)** to the maximum distance either side of a handle.
+   It starts at 20 ms and accepts 1–250 ms.
+2. Choose **Snap A** or **Snap B** to find a nearby zero crossing.
+   **Improve loop** searches both ends for a smoother transition in
+   the raw audio. If playback returns to the beginning, it keeps A fixed.
+   You can combine suggestions. Each search starts at the proposed points.
+3. Review the offsets and dashed gold lines. Zoom in for small movements.
+   **Click risk** estimates how abruptly the waveform changes at the
+   return, including fades, volume matching and crossfade. An arrow
+   shows when the rating changes. Even a low rating can sound off beat.
+4. Choose **Hear suggestion** to repeat the proposed join. **Stop audition**
+   restores the playhead. **Accept** changes the selected loop or creates
+   a new loop from a preset. If repeat was off, accepting enables Continuous.
+   **Revert** keeps the previous settings.
+
+Only accepted edits affect normal playback, project files and exports.
+Closing the panel, editing a handle or switching loops or sources clears
+a pending suggestion. Reverting a suggestion leaves other edits intact.
+
+For a difficult join, try **Crossfade (ms)** at 5–20 ms. Zero disables it.
+The gold band marks the blend before B. Reprise blends into the audio
+immediately before the return point. When the return is at or near zero,
+it mirrors the opening to fill missing audio. A long blend can bring a
+distinct sound from the intro into every repeat. Listen before accepting.
+Fade-out still applies after the blend and can leave a dip at the join.
+
+Each loop remembers its own duration up to 250 ms. The blend is capped at
+half the repeating section. Loops shorter than four frames skip blending.
+**Repeat once** blends only the pass that jumps back. **Continuous** also
+supports crossfades on [export](#export) for supported custom loops.
+See [audio processing details](audio-conversion.md#loop-crossfades).
 
 ## Export
 
@@ -285,9 +366,17 @@ creates two files in the game's output directory.
   and full source audio, including audio after B. Keep it for editing.
   Share only the Pak.
 
+If the Pak already exists, **Change name** returns to the export form with
+the song selection intact. **Overwrite Pak** replaces the file shown in the
+prompt after verification. Reprise keeps existing private projects and
+adds a number such as ` (2)` to the new project name when needed. The
+completion window shows both paths. A failed conversion leaves the old
+Pak in place. Mod Reconciler also offers overwrite for previous outputs
+and protects the Paks being combined.
+
 Reprise uses the [converter](audio-conversion.md), [package writer](mod-packaging.md)
-and Mod Reconciler to verify the output before publishing. Existing outputs
-are protected. Intermediate conversions are temporary. No files are installed
+and Mod Reconciler to verify the output before publishing.
+Intermediate conversions are temporary. No files are installed
 or removed from the game. Custom timing still needs in-game testing.
 
 ## Save and switch projects
@@ -323,11 +412,12 @@ clears the icon. Saved edits still appear under **Modified only**.
   **Revert set…** clears the theme and its set edits together. Saved files stay unchanged.
   **Original** only switches the preview.
 - **Save** in the Sound Library updates the open project in place. Untitled
-  projects open **Save as…**.
+  projects open **Save as…**. **Ctrl+S** works in the Sound Library and
+  Projects. The Config Editor has its own save controls.
 - **Save as…** writes all edited songs to a private file such as
   `Output/Omega Strikers/Projects/My draft.reprise`. It includes source
   audio, all custom loops for the active source, the selected loop, repeat
-  settings and fades. It needs the supported original music bank and any
+  settings, loop crossfades, fades and volume matches. It needs the supported original music bank and any
   required audio decoders. It does not run an encoder or create a Pak.
   An existing project name prompts for confirmation and shows the destination.
   Reprise verifies the new file before replacing the previous project.
@@ -342,8 +432,16 @@ clears the icon. Saved edits still appear under **Modified only**.
   and save a copy first. A dot beside the project name indicates unsaved edits.
 - **Export mod** creates a playable Pak and a project for only the checked
   songs. Exporting a copy leaves the open project's Save destination unchanged.
-  A partial export leaves other edits in memory. Save before closing
-  Reprise. There is no autosave.
+  A partial export leaves other edits in memory.
+
+On exit Reprise reviews unsaved projects one game at a time, starting
+with the current game. **Save** verifies the project before continuing.
+**Discard** permits closing without saving that game's changes. **Cancel**
+or Escape keeps the app open. A canceled or failed save also stops the
+exit. Earlier successful saves remain on disk, and any projects marked
+for discard are still available in memory if you cancel. Reverting every
+track leaves no songs to save. The previous project file stays intact.
+Standalone previews have no project. There is no autosave or crash recovery.
 
 Projects support 1–64 non-overlapping songs from one supported bank.
 Drafts can include loop modes that cannot be exported. If a replacement
@@ -360,7 +458,7 @@ even when a project has the same name.
 
 For a compatible audio Pak, Reprise decodes WEMs using vgmstream
 and recovers supported timing from the bank. A theme without its intro
-stays a theme-only replacement. Encoded audio has fades baked in and
+stays a theme-only replacement. Encoded audio has fades, crossfades and volume changes baked in and
 re-exporting it can reduce quality. Discarded audio, inactive loops and
 editor-only choices such as A when repeating from the beginning cannot
 be recovered from a Pak alone.
@@ -387,6 +485,14 @@ together. Review each WEM ID, track title, duration and source package.
 Identical independent audio is included once. For conflicts, choose a
 source from the dropdown. A full-song repeat changes shared playlist
 settings, so choose its linked intro and theme from the same package.
+
+Choose **Preview** beside a version to hear the WEM from that Pak.
+Pause, seek, change preview volume or stop using the player below the
+list. Previewing another version stops the previous one. The player
+starts at the editor's volume and has its own slider. Listening does
+not change any dropdown selection. The preview plays a single WEM
+without simulating the bank schedule or linked transitions. It needs
+vgmstream configured in **Game settings**. Merging still works without it.
 
 Choose **Export combined mod** and name the new Pak. Reprise checks the
 output against the selected media and rebuilt bank before publishing.

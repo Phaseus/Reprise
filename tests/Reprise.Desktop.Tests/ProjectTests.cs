@@ -24,6 +24,217 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Fact]
+    public async Task LoopAssistantKeepsProposalsOutOfSavesAndExportsUntilAccepted()
+    {
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(1), "Mix.reprise",
+            _ => Task.FromResult(true), true, default));
+        var original = model.Region;
+        model.AssistantOpen = true;
+        model.CrossfadeMs = 5;
+        Assert.True(model.HasSuggestion);
+        Assert.False(model.HasUnsavedChanges);
+        Assert.Equal(original, Assert.Single(model.ExportItems()).Edit.Selected);
+        Assert.Equal(5, model.AuditionRegion.CrossfadeMs);
+        model.RevertSuggestion();
+        Assert.False(model.HasSuggestion);
+        Assert.Equal(original, model.AuditionRegion);
+        model.CrossfadeMs = 5;
+        model.AcceptSuggestion();
+        Assert.True(model.HasUnsavedChanges);
+        Assert.False(model.HasSuggestion);
+        Assert.Equal(1, model.RegionIndex);
+        Assert.Equal(5, Assert.Single(model.ExportItems()).Edit.Selected!.CrossfadeMs);
+        model.CrossfadeMs = 0;
+        model.AcceptSuggestion();
+        Assert.False(model.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public async Task SuggestionsCombineAndApplyToAPresetAsOneNewLoop()
+    {
+        // Deliberately different first and last samples, each near a zero.
+        using (var file = File.OpenWrite(Wave))
+        using (var writer = new BinaryWriter(file))
+        {
+            file.Position = 44;
+            for (int i = 0; i < 4800; i++)
+                writer.Write((short)(i is 20 or 4780 ? 0 : i < 2400 ? 12000 : -12000));
+        }
+        await model.SelectTrackAsync(tracks[0]);
+        var preset = model.Region;
+        model.AssistantOpen = true;
+        Assert.True(model.HighRisk);
+        await model.SuggestLoopAsync(LoopAction.SnapStart);
+        await model.SuggestLoopAsync(LoopAction.SnapEnd);
+        Assert.Equal((20,4781), (model.AuditionRegion.Start, model.AuditionRegion.End));
+        Assert.True(model.CanAudition);
+        Assert.Equal(preset, model.Region);
+        Assert.False(model.HasUnsavedChanges);
+        model.CrossfadeMs = 5;
+        model.AcceptSuggestion();
+        Assert.Equal(RepeatMode.Continuous, model.Region.Mode);
+        Assert.Equal(1, model.RegionIndex);
+        Assert.True(model.HasUnsavedChanges);
+        model.MovePoint(true, 400);
+        Assert.Equal(5, model.Region.CrossfadeMs);
+        model.SelectRegion(0);
+        Assert.Equal(preset, model.Region);
+        Assert.Equal(0, model.CrossfadeMs);
+        model.SelectRegion(1);
+        Assert.Equal(5, model.CrossfadeMs);
+    }
+
+    [Fact]
+    public async Task StaleSuggestionsNeverFollowAnEditOrAChangeOfSource()
+    {
+        await model.SelectTrackAsync(tracks[0]);
+        model.AssistantOpen = true;
+        model.CrossfadeMs = 15;
+        model.AssistantOpen = false;
+        Assert.False(model.HasSuggestion);
+        Assert.False(model.HasUnsavedChanges);
+        model.AssistantOpen = true;
+        model.CrossfadeMs = 20;
+        await model.SelectTrackAsync(tracks[1]);
+        Assert.False(model.HasSuggestion);
+        Assert.False(model.HasPendingProjects);
+        model.CrossfadeMs = 35;
+        model.MovePoint(true, 500);
+        Assert.False(model.HasSuggestion);
+        Assert.Equal(0, model.Region.CrossfadeMs);
+        model.SearchRangeMs = null;
+        await model.SuggestLoopAsync(LoopAction.Improve);
+        Assert.Contains("range", model.Status);
+        Assert.False(model.HasSuggestion);
+    }
+
+    [Fact]
+    public async Task ZoomPanAndSeekLeaveEditsAloneAndResetOnTrackChange()
+    {
+        await model.SelectTrackAsync(tracks[0]);
+        var region = model.Region;
+        var full = model.View;
+        model.Zoom(1, .5);
+        Assert.True(model.IsZoomed);
+        Assert.Equal(.5, model.PanPosition);
+        model.PanPosition = 1;
+        Assert.Equal(full.End, model.View.End);
+        Assert.Equal(0, model.Frame);
+        model.Seek(200);
+        Assert.True(model.View.Contains(200));
+        Assert.False(model.HasPendingProjects);
+        Assert.Equal(region, model.Region);
+        await model.SelectTrackAsync(tracks[1]);
+        Assert.Equal(full, model.View);
+        Assert.False(model.IsZoomed);
+    }
+
+    [Fact]
+    public async Task ClosingWaitsForPendingAudioAndPreservesTheDraft()
+    {
+        await model.SelectTrackAsync(tracks[0]);
+        model.AddRegion();
+        var load = model.SelectTrackAsync(tracks[1]);
+        await model.StopLoadingAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await load;
+        Assert.False(model.IsWorking);
+        Assert.True(model.HasPendingProjects);
+        Assert.False(await model.ReviewProjectsAsync(project =>
+        {
+            Assert.Equal(["One"], project.ChangedTracks);
+            return Task.FromResult(CloseChoice.Cancel);
+        }, _ => throw new InvalidOperationException("Unexpected save")));
+    }
+
+    [Fact]
+    public async Task CannotSilentlyOverwriteASecondGamesOpenProject()
+    {
+        var first = model.Game!;
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(1), "Same.reprise",
+            _ => Task.FromResult(true), true, default));
+        model.SetLibrary(first with { Name = "Other" }, tracks, []);
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(2), "Same.reprise",
+            _ => Task.FromResult(true), true, default));
+        model.FadeInMs = 30;
+        var conflict = await Assert.ThrowsAsync<InvalidDataException>(() => model.SaveProjectAsync("Same", model.SaveTarget));
+        Assert.Contains("another game", conflict.Message);
+        Assert.True(model.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public async Task ClosingReviewsAllGamesAndDefersDiscardsUntilExit()
+    {
+        var first = model.Game!;
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(1), "Mix.reprise",
+            _ => Task.FromResult(true), true, default));
+        model.FadeOutMs = 40;
+        model.SetLibrary(first with { Name = "Another game" }, tracks, []);
+        await model.SelectTrackAsync(tracks[1]);
+        Assert.False(model.HasUnsavedChanges);
+        Assert.True(model.HasPendingProjects);
+        model.AddRegion();
+        model.Query = "hidden";
+        var prompts = new List<PendingProject>();
+        Assert.False(await model.ReviewProjectsAsync(project =>
+        {
+            prompts.Add(project);
+            return Task.FromResult(prompts.Count == 1 ? CloseChoice.Discard : CloseChoice.Cancel);
+        }, _ => throw new InvalidOperationException("Unexpected save")));
+        Assert.Equal(["Another game", "Game"], prompts.Select(p => p.Game.Name));
+        Assert.Null(prompts[0].Target);
+        Assert.Equal(["Two"], prompts[0].ChangedTracks);
+        Assert.Equal("Mix.reprise", prompts[1].Target);
+        Assert.Equal(["One"], prompts[1].ChangedTracks);
+        Assert.True(model.HasUnsavedChanges);
+        Assert.Equal(1, model.RegionIndex);
+        Assert.Equal("Another game", model.Game!.Name);
+        Assert.True(await model.ReviewProjectsAsync(_ => Task.FromResult(CloseChoice.Discard),
+            _ => throw new InvalidOperationException("Unexpected save")));
+        Assert.True(model.HasPendingProjects);
+    }
+
+    [Fact]
+    public async Task FailedOrCancelledSaveStopsClosingWithoutChangingGames()
+    {
+        var first = model.Game!;
+        await model.SelectTrackAsync(tracks[0]);
+        model.FadeInMs = 10;
+        model.SetLibrary(first with { Name = "Other" }, [tracks[1]], []);
+        await model.SelectTrackAsync(tracks[1]);
+        int attempts = 0;
+        Assert.False(await model.ReviewProjectsAsync(_ => Task.FromResult(CloseChoice.Save), async project =>
+        {
+            attempts++;
+            Assert.Equal(first, project.Game);
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                model.SaveProjectAsync(project.Game, "Draft", null));
+            Assert.Contains("supported original", error.Message);
+            return false;
+        }));
+        Assert.Equal(1, attempts);
+        Assert.Equal("Other", model.Game!.Name);
+        Assert.Equal(tracks[1], model.Selected);
+        Assert.True(model.HasPendingProjects);
+        Assert.False(model.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public async Task CleanProjectSkipsReviewAndEmptyRevertCannotOverwriteSavedProject()
+    {
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(1), "Mix.reprise",
+            _ => Task.FromResult(true), true, default));
+        Task<bool> Unexpected(PendingProject _) => throw new InvalidOperationException("Unexpected save");
+        Assert.True(await model.ReviewProjectsAsync(_ => throw new InvalidOperationException("Clean"), Unexpected));
+        await model.RevertAsync();
+        Assert.False(await model.ReviewProjectsAsync(project =>
+        {
+            Assert.Contains("empty projects", project.SaveIssue);
+            Assert.Equal(["One"], project.ChangedTracks);
+            return Task.FromResult(CloseChoice.Save);
+        }, Unexpected));
+    }
+
+    [Fact]
     public async Task PendingChangesClearWhenEditsMatchTheOpenedProject()
     {
         await model.SelectTrackAsync(tracks[0]);
@@ -183,11 +394,53 @@ public sealed class ProjectTests : IDisposable
         Assert.Null(model.SaveTarget);
     }
 
-    private async Task<OpenedMod> PrepareAsync(uint id)
+    [Fact]
+    public async Task VolumeMatchIsPartOfTheSavedReplacementAndClearsOnNewImport()
+    {
+        var match = new VolumeMatch(-15, -21, -3);
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(1, match), "Mix.reprise",
+            _ => Task.FromResult(true), true, default));
+        Assert.True(model.VolumeMatched);
+        Assert.True(model.ShowVolumeMatch);
+        Assert.Contains("limited", model.VolumeDescription);
+        Assert.Equal(match, Assert.Single(model.ExportItems()).Edit.VolumeMatch);
+        Assert.False(model.HasUnsavedChanges);
+        await model.LoadAsync(false);
+        Assert.False(model.ShowVolumeMatch);
+        Assert.False(model.HasUnsavedChanges);
+        await model.LoadAsync(true);
+        await model.ToggleVolumeMatchAsync();
+        Assert.False(model.VolumeMatched);
+        Assert.True(model.HasUnsavedChanges);
+        Assert.Null(Assert.Single(model.ExportItems()).Edit.VolumeMatch);
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(1, match), "Mix.reprise",
+            _ => Task.FromResult(true), true, default));
+        await model.ImportAsync(Wave);
+        Assert.False(model.VolumeMatched);
+        await model.ToggleVolumeMatchAsync();
+        Assert.Contains("FFmpeg", model.Status);
+        Assert.False(model.VolumeMatched);
+    }
+
+    [Fact]
+    public async Task CannotGuessAMissingReferenceForVolumeMatching()
+    {
+        var missing = tracks[0] with { AudioPath = null };
+        model.SetLibrary(model.Game!, [missing], []);
+        await model.SelectTrackAsync(missing);
+        await model.ImportAsync(Wave);
+        await model.ToggleVolumeMatchAsync();
+        Assert.Contains("Missing original", model.Status);
+        Assert.True(model.HasAudio);
+        Assert.False(model.VolumeMatched);
+    }
+
+    private async Task<OpenedMod> PrepareAsync(uint id, VolumeMatch? match = null)
     {
         string hash = await ModProject.HashAsync(Bank, default);
         string file = Path.Combine(root.FullName, $"{Guid.NewGuid():N}.reprise");
-        SongEdit edit = new(id, null, Wave, 1, [new("Custom", 200, 900, RepeatMode.Continuous)], false, new(10, 5));
+        SongEdit edit = new(id, null, Wave, 1, [new("Custom", 200, 900, RepeatMode.Continuous)], false, new(10, 5))
+            { VolumeMatch = match };
         await ModProject.WriteAsync(file, hash, "", [edit], default);
         return await OpenedMod.OpenAsync(new(Bank, root.FullName, "", "", ""), file, tracks, default, hash);
     }

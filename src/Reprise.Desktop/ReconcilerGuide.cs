@@ -24,7 +24,7 @@ public static class ReconcilerGuide
                     "Choose the same Pak for both parts to preserve the set’s timing and repeat mode.";
         }
         if (remaining > 0)
-            return $"2 of 3 · Choices left: {remaining}. Pick a source in each dropdown. Compare duration and timing. " +
+            return $"2 of 3 · Choices left: {remaining}. Preview versions without selecting them, then pick a source in each dropdown. " +
                 "Game timing can cut a song short. Mod timing uses the mod’s bank edits. Keep linked parts together.";
 
         return "3 of 3 · Review the track list. Reprise keeps identical independent versions once. " +

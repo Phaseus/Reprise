@@ -5,8 +5,20 @@ public enum RepeatMode { Off, Continuous, RepeatOnce }
 /// <summary>Half-open interval in PCM frames per channel.</summary>
 public sealed record LoopRegion(string Name, int Start, int End, RepeatMode Mode)
 {
+    public const int MaxCrossfadeMs = 250;
     public bool RepeatFromStart { get; init; }
     public int ReturnFrame => RepeatFromStart ? 0 : Start;
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int CrossfadeMs { get; init; }
+
+    /// <summary>Limit the overlap to half the repeat. Shortening a loop preserves the requested duration.</summary>
+    public int CrossfadeFrames(int rate)
+    {
+        if (Mode == RepeatMode.Off || CrossfadeMs == 0) return 0;
+        int frames = Math.Min((End - ReturnFrame) / 2, (int)Math.Round((decimal)CrossfadeMs * rate / 1000, MidpointRounding.AwayFromZero));
+        return frames < 2 ? 0 : frames;
+    }
 
     public LoopRegion MovePoint(bool start, int frame, int frames)
     {
@@ -19,6 +31,8 @@ public sealed record LoopRegion(string Name, int Start, int End, RepeatMode Mode
     {
         if (Start < 0 || End <= Start || End > frames || !Enum.IsDefined(Mode))
             throw new ArgumentOutOfRangeException(nameof(End), "Choose a nonempty interval inside the song.");
+        if (CrossfadeMs is < 0 or > MaxCrossfadeMs)
+            throw new ArgumentOutOfRangeException(nameof(CrossfadeMs), "Choose a loop crossfade from 0 to 250 ms.");
     }
 }
 
@@ -26,6 +40,13 @@ public sealed record PreviewAudio(byte[] Pcm, int Rate, int Channels, float[] En
 {
     public int FrameBytes => Channels * sizeof(short);
     public int Frames => Pcm.Length / FrameBytes;
+
+    internal void Render(Span<byte> output, int position, int end, AudioFades fades, double gain, LoopCrossfade crossfade)
+    {
+        Pcm.AsSpan(position * FrameBytes, output.Length).CopyTo(output);
+        crossfade.Apply(output, position, Channels);
+        fades.Apply(output, position, end, Rate, Channels, gain);
+    }
 
     // Keep waveform and seek operations in memory for a single song. Refuse oversized or untrusted counts.
     private const int MaxBytes = 192 * 1024 * 1024;
@@ -115,7 +136,10 @@ public sealed record PreviewAudio(byte[] Pcm, int Rate, int Channels, float[] En
     {
         long frames = pcm.Length / (channels * sizeof(short));
         // Short-window RMS preserves dynamics even when peak-limited music hits full scale throughout.
-        float[] envelope = new float[Math.Min(frames, 4096)];
+        // Keep an overview sample at least every 128 frames. The editor reads the
+        // PCM directly for closer views, where each column spans only a few frames.
+        const int maxWindow = 128;
+        float[] envelope = new float[Math.Min(frames, Math.Max(4096, (frames + maxWindow - 1) / maxWindow))];
         for (int i = 0; i < envelope.Length; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -141,6 +165,9 @@ public sealed class PreviewCursor(PreviewAudio audio)
     private LoopRegion? region;
     private bool repeated;
     private AudioFades fades;
+    private double linearGain = 1;
+    private LoopCrossfade crossfade;
+    private LoopAudition? audition;
 
     public void SetFades(AudioFades value)
     {
@@ -148,12 +175,33 @@ public sealed class PreviewCursor(PreviewAudio audio)
         lock (gate) fades = value;
     }
 
-    public int Position { get { lock (gate) return position; } }
+    public void SetVolumeMatch(VolumeMatch? match)
+    {
+        double gain = match?.LinearGain ?? 1;
+        lock (gate) linearGain = gain;
+    }
+
+    public int Position { get { lock (gate) return audition?.Frame ?? position; } }
+    public bool Auditioning { get { lock (gate) return audition != null; } }
+
+    /// <summary>Listen across B repeatedly without consuming the normal playhead or repeat count.</summary>
+    public void SetAudition(bool enabled, LoopRegion? suggestion = null)
+    {
+        lock (gate)
+        {
+            var preview = suggestion ?? region;
+            if (enabled && (preview == null || preview.Mode == RepeatMode.Off))
+                throw new InvalidOperationException("Select Continuous or Repeat once to audition a loop.");
+            if (enabled) preview!.Validate(audio.Frames);
+            audition = enabled ? new LoopAudition(preview!, audio.Rate, LoopCrossfade.FromPreview(audio, preview!)) : null;
+        }
+    }
 
     public void Seek(int frame)
     {
         lock (gate)
         {
+            audition = null;
             position = Math.Clamp(frame, 0, audio.Frames);
             repeated = false;
         }
@@ -165,7 +213,10 @@ public sealed class PreviewCursor(PreviewAudio audio)
         lock (gate)
         {
             region = value;
+            crossfade = LoopCrossfade.FromPreview(audio, value);
             repeated = false;
+            if (audition != null)
+                audition = value.Mode == RepeatMode.Off ? null : new LoopAudition(value, audio.Rate, crossfade);
         }
     }
 
@@ -173,6 +224,7 @@ public sealed class PreviewCursor(PreviewAudio audio)
     {
         lock (gate)
         {
+            if (audition != null) return audition.Read(audio, output, fades, linearGain);
             int written = 0;
             while (output.Length - written >= audio.FrameBytes)
             {
@@ -188,14 +240,56 @@ public sealed class PreviewCursor(PreviewAudio audio)
                 if (frames <= 0)
                     break;
                 int bytes = frames * audio.FrameBytes;
-                var block = output.Slice(written, bytes);
-                audio.Pcm.AsSpan(position * audio.FrameBytes, bytes).CopyTo(block);
+                bool blend = repeat && (region!.Mode == RepeatMode.Continuous || !repeated);
                 int end = region is { Mode: RepeatMode.Continuous } ? region.End : audio.Frames;
-                fades.Apply(block, position, end, audio.Rate, audio.Channels);
+                audio.Render(output.Slice(written, bytes), position, end, fades, linearGain, blend ? crossfade : default);
                 written += bytes;
                 position += frames;
             }
             return written;
         }
+    }
+}
+
+/// <summary>Plays two seconds on either side of a loop return. Short loops play intact.</summary>
+internal sealed class LoopAudition(LoopRegion region, int rate, LoopCrossfade crossfade)
+{
+    private const int SideSeconds = 2;
+    private static readonly AudioFades OuterEdges = new(5, 5);
+    private readonly int side = SideSeconds * rate;
+    private readonly int length = region.End - region.ReturnFrame;
+    private int offset = region.End - region.ReturnFrame <= 2 * SideSeconds * rate
+        ? Math.Max(0, region.End - region.ReturnFrame - SideSeconds * rate) : 0;
+    private bool ShortLoop => length <= 2 * side;
+    public int Frame => ShortLoop ? region.ReturnFrame + offset :
+        offset < side ? region.End - side + offset : region.ReturnFrame + Math.Min(side, offset - side);
+
+    public int Read(PreviewAudio audio, Span<byte> output, AudioFades fades, double linearGain)
+    {
+        int frames = output.Length / audio.FrameBytes;
+        int audible = ShortLoop ? length : 2 * side;
+        // A quarter-second of silence separates excerpts. Soften only the outer
+        // edges, leaving the real seam at B exactly as it sounds during playback.
+        int cycle = ShortLoop ? length : audible + rate / 4;
+        int end = region.Mode == RepeatMode.Continuous ? region.End : audio.Frames;
+        int remaining = frames;
+        while (remaining > 0)
+        {
+            bool gap = offset >= audible;
+            int stop = gap ? cycle : !ShortLoop && offset < side ? side : audible;
+            int count = Math.Min(remaining, stop - offset);
+            var block = output[..(count * audio.FrameBytes)];
+            if (gap) block.Clear();
+            else
+            {
+                audio.Render(block, Frame, end, fades, linearGain, crossfade);
+                if (!ShortLoop) OuterEdges.Apply(block, offset, audible, rate, audio.Channels);
+            }
+            offset += count;
+            if (offset == cycle) offset = 0;
+            output = output[block.Length..];
+            remaining -= count;
+        }
+        return frames * audio.FrameBytes;
     }
 }

@@ -30,6 +30,21 @@ public sealed class MusicReconciler : IDisposable
 
     internal string MediaPath(uint id) => sources.Single(s => s.Option.Id == id).Path;
 
+    internal string MediaPath(MusicOption option) =>
+        sources.SingleOrDefault(s => ReferenceEquals(s.Option, option))?.Path ??
+            throw new InvalidDataException("Choose an audio version from the current set of Paks.");
+
+    /// <summary>Decodes one candidate's WEM, independently of merge choices and bank playback rules.</summary>
+    public async Task<PreviewAudio> PreviewAsync(MusicOption option, string vgmstream, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        string path = MediaPath(option);
+        await using var input = File.OpenRead(path);
+        if (Convert.ToHexString(await SHA256.HashDataAsync(input, token)) != option.Sha256)
+            throw new InvalidDataException("Temporary media changed. Reopen the mods.");
+        return await PreviewAudio.LoadAsync(path, "", vgmstream, token);
+    }
+
     internal static async Task<MusicReconciler> OpenAsync(string bank, IEnumerable<string> paths, string hash, CancellationToken token,
         bool importing = false)
     {
@@ -183,10 +198,12 @@ public sealed class MusicReconciler : IDisposable
     }
 
     public async Task<PackagedFile[]> WriteAsync(string destination, IReadOnlyDictionary<uint, string> choices,
-        CancellationToken token = default)
+        CancellationToken token = default, PakOverwrite? overwrite = null)
     {
         string output = Path.GetFullPath(destination);
-        OmegaStrikersPackage.CheckDestination(output, work.FullName);
+        OmegaStrikersPackage.CheckDestination(output, work.FullName, overwrite);
+        if (sources.Any(s => output.Equals(s.Option.Package, StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Choose a different name. The output cannot replace an input Pak.");
         var selected = new List<Source>();
         foreach (var group in sources.GroupBy(s => s.Option.Id).OrderBy(g => g.Key))
         {
@@ -246,7 +263,7 @@ public sealed class MusicReconciler : IDisposable
                 pak.Flush(true);
             }
             token.ThrowIfCancellationRequested();
-            File.Move(temp, output, false);
+            OmegaStrikersPackage.Publish(temp, output, overwrite);
             cleanup = false;
             return files;
         }

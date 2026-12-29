@@ -4,7 +4,8 @@ namespace Reprise.Core;
 
 public sealed record ConversionRequest(string BankPath, uint SourceId, string ReplacementPath, string OutputDirectory,
     string FfmpegPath, string EncoderPath, uint? IntroId = null, bool RepeatFullSong = false, string? MediaRoot = null,
-    LoopRegion? CustomLoop = null, AudioFades Fades = default, WemEncoder Encoder = WemEncoder.Wav2Wem);
+    LoopRegion? CustomLoop = null, AudioFades Fades = default, WemEncoder Encoder = WemEncoder.Wav2Wem,
+    VolumeMatch? VolumeMatch = null);
 
 /// <summary>Half-open interval in the resampled PCM, with the corresponding encoded media.</summary>
 public sealed record ConvertedPart(uint SourceId, long StartFrame, long EndFrameExclusive, string Path,
@@ -24,6 +25,7 @@ public static class ReplacementConverter
     {
         token.ThrowIfCancellationRequested();
         request.Fades.Validate();
+        double gain = request.VolumeMatch?.LinearGain ?? 1;
         if (request.SourceId == 0 || request.IntroId == 0 || request.SourceId == request.IntroId ||
             request.RepeatFullSong && request.IntroId == null)
             throw new ArgumentException("Use distinct nonzero source IDs. Full-song looping requires an intro ID.");
@@ -87,8 +89,9 @@ public static class ReplacementConverter
             var waves = new List<string>();
             await using (var decoded = File.OpenRead(raw))
             {
+                var crossfade = await LoopCrossfade.FromDecodedAsync(decoded, pcm, loop, split, token);
                 foreach (var part in parts)
-                    waves.Add(await ConversionPcm.WritePartAsync(decoded, work, pcm, part, token, request.Fades));
+                    waves.Add(await ConversionPcm.WritePartAsync(decoded, work, pcm, part, token, request.Fades, gain, crossfade));
                 if (decoded.Position != pcm.SampleCount * pcm.Channels * sizeof(short))
                     throw new InvalidDataException("PCM frames remain after the final part.");
             }

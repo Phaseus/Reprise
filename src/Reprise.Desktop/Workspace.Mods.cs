@@ -9,25 +9,31 @@ public sealed partial class Workspace
     private readonly List<(string Game, OpenedMod Mod)> imports = [];
 
     private ModSettings ModSettingsFor(GameSettings game)
+        => ModSettingsFor(game, tracks);
+
+    private static ModSettings ModSettingsFor(GameSettings game, IReadOnlyList<LibraryTrack> library)
     {
         var encoder = game.SelectedEncoder;
-        return new(OriginalBank, game.Assets, game.Ffmpeg, game.PathFor(encoder), game.Vgmstream, encoder);
+        return new(RequireBank(library), game.Assets, game.Ffmpeg, game.PathFor(encoder), game.Vgmstream, encoder);
     }
 
-    internal IReadOnlyList<ExportItem> ExportItems()
+    internal IReadOnlyList<ExportItem> ExportItems() => Game == null ? [] : ExportItems(Game.Name, tracks);
+
+    private IReadOnlyList<ExportItem> ExportItems(string game, IReadOnlyList<LibraryTrack> library)
     {
         var items = new List<ExportItem>();
-        foreach (var item in tracks)
+        foreach (var item in library)
         {
-            var song = songs[(Game!.Name, item)];
+            var song = songs[(game, item)];
             if (!song.Modified) continue;
             bool replacement = song.Replacement != null;
             var loops = replacement ? song.ReplacementLoops :
                 item.IntroId != null ? song.SetLoops : song.OriginalLoops;
             string? opening = !replacement && item.IntroId != null
-                ? tracks.FirstOrDefault(t => t.Id == item.IntroId && t.BankPath == item.BankPath)?.AudioPath : null;
+                ? library.FirstOrDefault(t => t.Id == item.IntroId && t.BankPath == item.BankPath)?.AudioPath : null;
             var edit = new SongEdit(item.Id, song.ThemeOnly ? null : item.IntroId, song.Replacement ?? item.AudioPath ?? "",
-                loops.Selection, loops.ToArray(), song.Full, song.Fades) { OriginalIntroPath = opening };
+                loops.Selection, loops.ToArray(), song.Full, song.Fades)
+                { OriginalIntroPath = opening, VolumeMatch = song.VolumeMatch };
             var loop = edit.Selected;
             string? issue = !item.CanPackage ? "This track does not support mod export." :
                 edit.IntroId != null && item.PairExportIssue != null ? item.PairExportIssue :
@@ -45,8 +51,11 @@ public sealed partial class Workspace
                 $"Loop {loops.Selection}   ·   {loop.Start / (double)loops.Rate:0.000}–{loop.End / (double)loops.Rate:0.000} s";
             if (loop != null || edit.IntroId != null)
                 timing += (loop == null ? song.Full : loop.ReturnFrame == 0) ? "   ·   Repeat from start" : "   ·   Repeat from A";
+            if (loop is { CrossfadeMs: > 0, Mode: RepeatMode.Continuous } && loops.Rate > 0)
+                timing += $"\nLoop crossfade   ·   {CrossfadeInfo(loop, loops.Rate)}";
             if (edit.IntroId != null && item.NormalizesPair)
                 timing += "\nReplaces original clip timing and fades with your split and fade settings.";
+            if (song.VolumeMatch is { } match) timing += $"\n{MatchDescription(match)}";
             string ids = edit.IntroId == null ? item.Label : $"WEM {item.IntroId} + {item.Id}";
             items.Add(new(edit, $"{(edit.IntroId == null ? item.Title : item.SetName ?? item.Title)}   ·   {ids}   ·   {source}",
                 $"{timing}   ·   Fade in/out {song.Fades.InMs}/{song.Fades.OutMs} ms", issue));
@@ -90,7 +99,7 @@ public sealed partial class Workspace
                 var target = tracks.Single(t => t.Id == edit.Id && t.BankPath == bank);
                 var song = new Song
                 {
-                    Replacement = edit.AudioPath, Full = edit.RepeatFull, Fades = edit.Fades,
+                    Replacement = edit.AudioPath, Full = edit.RepeatFull, Fades = edit.Fades, VolumeMatch = edit.VolumeMatch,
                     ThemeOnly = target.IntroId != null && edit.IntroId == null
                 };
                 song.ReplacementLoops.AddRange(edit.Loops);
@@ -126,7 +135,7 @@ public sealed partial class Workspace
                 songs[(game, item)] = song;
             }
             if (switchProject && path.EndsWith(".reprise", StringComparison.OrdinalIgnoreCase))
-                MarkSaved(path);
+                MarkSaved(game, path);
             track = first;
             Replacement = true;
             InSet = HasPair && !Current.ThemeOnly;

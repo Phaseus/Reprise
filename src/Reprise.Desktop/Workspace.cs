@@ -21,11 +21,13 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         public bool Full;
         public bool ThemeOnly;
         public AudioFades Fades;
+        public VolumeMatch? VolumeMatch;
         public LoopList OriginalLoops { get; } = [];
         public LoopList SetLoops { get; } = [];
         public LoopList ReplacementLoops { get; } = [];
         public bool Modified => Replacement != null || Full || Fades != default ||
             OriginalLoops.Count != 0 || SetLoops.Count != 0;
+        public bool Unsaved => Saved is { } saved ? !saved.Matches(this) : Modified;
     }
 
     private readonly Dictionary<(string Game, LibraryTrack Track), Song> songs = [];
@@ -38,6 +40,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     private LibraryTrack? track;
     private Player? player;
     private CancellationTokenSource? loading;
+    private TaskCompletionSource? loadingStopped;
     private CancellationTokenSource? export;
     private string status = "Add a game to browse its soundtrack.";
     private string query = "";
@@ -128,16 +131,15 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         $"{(InSet && !Replacement ? "Original intro + theme" : Path.GetFileName(ActivePath))}   ·   {Audio.Rate / 1000d:0.###} kHz   ·   {(Audio.Channels == 2 ? "Stereo" : "Mono")}";
     public string? ActivePath => Replacement ? Current.Replacement : track?.AudioPath;
     public string Status { get => status; set { status = value; Changed(nameof(Status), nameof(AudioMessage)); } }
-    public string OriginalBank => SupportedBank ??
+    public string OriginalBank => RequireBank(tracks);
+    internal string? SupportedBank => FindBank(tracks);
+    private static string RequireBank(IReadOnlyList<LibraryTrack> library) => FindBank(library) ??
         throw new InvalidOperationException("Select a game folder with one supported original Omega Strikers mus.bnk.");
-    internal string? SupportedBank
+    private static string? FindBank(IReadOnlyList<LibraryTrack> library)
     {
-        get
-        {
-            var banks = tracks.Where(t => t.CanPackage && t.BankPath != null).Select(t => t.BankPath!)
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            return banks.Length == 1 ? banks[0] : null;
-        }
+        var banks = library.Where(t => t.CanPackage && t.BankPath != null).Select(t => t.BankPath!)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        return banks.Length == 1 ? banks[0] : null;
     }
 
     public string MusicTitle(uint id) => tracks.FirstOrDefault(t => t.Id == id)?.Title ?? $"Track {id}";
@@ -153,6 +155,9 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     public bool IsWorking => loading != null || export != null;
     public bool Exporting => export != null;
     public bool Playing => player?.Playing == true;
+    public bool CanAudition => HasAudio && AuditionRegion.Mode != RepeatMode.Off;
+    public bool Auditioning => player?.Cursor.Auditioning == true;
+    public string AuditionLabel => Auditioning ? "Stop audition" : HasSuggestion ? "Hear suggestion" : "Audition loop";
     public bool HasPair => track?.IntroId != null;
     public bool Full => IsCustom ? Region.RepeatFromStart : Current.Full;
     public bool CanCreateIntro => Replacement && HasAudio && track?.CanCreateIntro == true;
@@ -171,6 +176,35 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     public string IntroCaption => $"01   Intro   {Clock(Split, true)}";
     public string ThemeCaption => $"02   Theme   {Clock(Math.Max(0, (CustomPair ? Region.End : Audio?.Frames ?? 0) - Split), true)}";
     public int Frame => player?.Cursor.Position ?? 0;
+    internal WaveformView View { get; private set; }
+    public bool IsZoomed => View.Zoomed;
+    public string ZoomLabel => View.Length == 0 ? "1×" : $"{(double)View.Total / View.Length:0.#}×";
+    public double PanPosition
+    {
+        get => IsZoomed ? (double)View.Start / (View.Total - View.Length) : 0;
+        set
+        {
+            if (IsZoomed && double.IsFinite(value))
+                PanTo((int)Math.Round(Math.Clamp(value, 0, 1) * (View.Total - View.Length)));
+        }
+    }
+
+    private void ShowView(WaveformView view)
+    {
+        if (View == view) return;
+        View = view;
+        Changed(nameof(IsZoomed), nameof(ZoomLabel), nameof(PanPosition));
+        TimelineChanged?.Invoke();
+    }
+
+    internal void Zoom(double steps, double? anchor = null)
+    {
+        if (Audio == null) return;
+        ShowView(View.Zoom(steps, anchor ?? (View.Contains(Frame) ? View.Fraction(Frame) : 0.5), Audio.Rate));
+    }
+
+    internal void PanTo(int first) => ShowView(View.At(first));
+    internal void FitWaveform() => ShowView(new(View.Total, 0, View.Total));
     public string Elapsed => Clock(Frame);
     public string Duration => Clock(Audio?.Frames ?? 0);
     public double Volume { get => volume; set { volume = value; player?.SetVolume(value); Changed(nameof(Volume)); } }
@@ -192,7 +226,8 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         Current.Fades = fades;
         MarkEdited();
         player?.Cursor.SetFades(fades);
-        Changed(nameof(FadeInMs), nameof(FadeOutMs), nameof(CanExport), nameof(ExportHint));
+        Changed(nameof(FadeInMs), nameof(FadeOutMs), nameof(CanExport), nameof(ExportHint),
+            nameof(RiskLabel), nameof(LowRisk), nameof(HighRisk));
     }
 
     public bool ReplacesAutomation => CanCreateIntro && track?.HasAutomation == true;
@@ -263,6 +298,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         ClearAudio();
         Game = game;
         tracks = [];
+        openLibraries[game.Name] = (game, tracks);
         LibraryTracks = [];
         SetCategories([]);
         track = null;
@@ -303,6 +339,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         var priorTracks = songs.Keys.Where(k => k.Game == game.Name).Select(k => k.Track)
             .ToLookup(t => (t.Id, t.BankPath, t.IntroId));
         tracks = items;
+        openLibraries[game.Name] = (game, items);
         LibraryTracks = tracks.Where(t => !t.CatalogOnly).ToArray();
         SetCategories(categories.Concat(tracks.SelectMany(t => SoundCategory.Split(t.Category))));
         foreach (var item in tracks)
@@ -380,6 +417,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         if (Exporting)
             return Task.CompletedTask;
         Current.ThemeOnly = false;
+        Current.VolumeMatch = null;
         Current.Replacement = path;
         Current.ReplacementLoops.Clear();
         Current.ReplacementLoops.Selection = Current.ReplacementLoops.Frames = 0;
@@ -403,25 +441,9 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
                 return;
             }
             var settings = Game;
-            var intro = InSet && !replacement ?
-                tracks.FirstOrDefault(t => t.BankPath == track!.BankPath && t.Id == track.IntroId) : null;
-            var opening = intro?.AudioPath;
-            bool join = InSet && !replacement;
-            double? duration = track?.IntroMs;
-            var clip = await Task.Run(async () =>
-            {
-                string ffmpeg = settings?.Ffmpeg ?? "";
-                if (settings == null && OperatingSystem.IsLinux() &&
-                    Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".ogg")
-                    ffmpeg = await LinuxDecoderInstaller.Ffmpeg.VerifiedPathAsync(AppFolders.Root, op.Token) ?? "";
-                Task<PreviewAudio> Decode(string file) => PreviewAudio.LoadAsync(file,
-                    ffmpeg, settings?.Vgmstream ?? "", op.Token);
-                if (join && opening == null)
-                    throw new InvalidDataException(intro?.Issue ?? $"Missing original intro: {track?.IntroId}.wem. Add it under {settings?.Assets} and rescan game audio.");
-                var audio = await Decode(path);
-                if (!join) return audio;
-                return PreviewAudio.Join(await Decode(opening!), audio, duration!.Value, op.Token);
-            }, op.Token);
+            var theme = InSet && !replacement ? track : null;
+            var intro = IntroFor(theme);
+            var clip = await Task.Run(() => DecodeAsync(path, settings, theme, intro, op.Token), op.Token);
             if (op != loading)
                 return;
             SetAudio(clip);
@@ -436,9 +458,27 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         finally { Finish(op); }
     }
 
+    private LibraryTrack? IntroFor(LibraryTrack? theme) => theme?.IntroId is uint id
+        ? tracks.FirstOrDefault(t => t.BankPath == theme.BankPath && t.Id == id) : null;
+
+    private static async Task<PreviewAudio> DecodeAsync(string path, GameSettings? settings, LibraryTrack? theme,
+        LibraryTrack? intro, CancellationToken token)
+    {
+        string ffmpeg = settings?.Ffmpeg ?? "";
+        if (settings == null && OperatingSystem.IsLinux() && Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".ogg")
+            ffmpeg = await LinuxDecoderInstaller.Ffmpeg.VerifiedPathAsync(AppFolders.Root, token) ?? "";
+        Task<PreviewAudio> Decode(string file) => PreviewAudio.LoadAsync(file, ffmpeg, settings?.Vgmstream ?? "", token);
+        if (theme != null && intro?.AudioPath == null)
+            throw new InvalidDataException(intro?.Issue ?? $"Missing original intro: {theme.IntroId}.wem. Add it under {settings?.Assets} and rescan game audio.");
+        var audio = await Decode(path);
+        if (theme == null) return audio;
+        return PreviewAudio.Join(await Decode(intro!.AudioPath!), audio, theme.IntroMs!.Value, token);
+    }
+
     private void SetAudio(PreviewAudio clip)
     {
         Audio = clip;
+        View = new(clip.Frames, 0, clip.Frames);
         player = new Player(clip);
 #if LINUX_DESKTOP
         player.Stopped += error =>
@@ -448,6 +488,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         };
 #endif
         player.Cursor.SetFades(Current.Fades);
+        if (Replacement) player.Cursor.SetVolumeMatch(Current.VolumeMatch);
         Custom.Rate = clip.Rate;
         Custom.Frames = clip.Frames;
         if (Custom.RemoveAll(r => r.End > clip.Frames) > 0)
@@ -483,7 +524,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
             name = "File loop";
             repeat = RepeatMode.Continuous;
         }
-        Default = new(name, start, end, repeat);
+        Default = new(name, start, end, repeat) { RepeatFromStart = InSet && Current.Full && start == 0 };
         SelectRegion(Custom.Selection);
     }
 
@@ -507,7 +548,6 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         if (index < 0 || index > Custom.Count || Audio == null)
             return;
         selectedRegion = index;
-        player!.Cursor.SetRegion(Region);
         NotifyRegion();
     }
 
@@ -544,8 +584,13 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     public void EditRegion(int start, int end, int mode)
     {
         if (Audio == null || mode < 0) return;
-        var edited = new LoopRegion("Custom", start, end, (RepeatMode)mode) { RepeatFromStart = IsCustom && Full };
-        edited.Validate(Audio.Frames);
+        ApplyLoop(new("Custom", start, end, (RepeatMode)mode) { RepeatFromStart = Region.RepeatFromStart,
+            CrossfadeMs = Region.CrossfadeMs });
+    }
+
+    private void ApplyLoop(LoopRegion edited)
+    {
+        edited.Validate(Audio!.Frames);
         if (!IsCustom)
         {
             Custom.Add(edited);
@@ -553,17 +598,21 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         }
         else
             Custom[selectedRegion - 1] = edited;
-        player!.Cursor.SetRegion(edited);
         NotifyRegion();
     }
 
     private void NotifyRegion()
     {
+        suggestion = null;
+        if (Auditioning && !CanAudition) player!.Pause();
+        player?.Cursor.SetRegion(Region);
         Custom.Selection = selectedRegion;
         MarkEdited();
         Changed(nameof(Full), nameof(RegionIndex), nameof(RegionNames), nameof(StartTime), nameof(EndTime),
             nameof(ShowPair), nameof(ShowRepeatChoice), nameof(RepeatCaption), nameof(InIntro), nameof(IntroCaption), nameof(ThemeCaption),
-            nameof(Repeat), nameof(IsCustom), nameof(RegionInfo), nameof(CanExport), nameof(ExportHint));
+            nameof(Repeat), nameof(IsCustom), nameof(RegionInfo), nameof(CanExport), nameof(ExportHint),
+            nameof(Auditioning), nameof(Playing));
+        NotifyAssistant();
         TimelineChanged?.Invoke();
     }
 
@@ -640,6 +689,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     public void Seek(int frame)
     {
         player?.Cursor.Seek(frame);
+        if (IsZoomed) ShowView(View.Reveal(Frame));
         Tick();
     }
 
@@ -648,16 +698,30 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         if (player == null) return;
         try
         {
-            if (Playing) player.Pause();
+            if (Playing)
+            {
+                player.Pause();
+                player.Cursor.SetAudition(false);
+            }
             else player.Play(volume);
         }
         catch (Exception ex) { Status = $"Audio device unavailable. {ex.Message}"; }
         Tick();
     }
 
+    public void ToggleAudition()
+    {
+        if (player == null || !CanAudition) return;
+        if (Auditioning) { TogglePlay(); return; }
+        player.Cursor.SetAudition(true, suggestion);
+        if (!Playing) TogglePlay();
+        else Tick();
+    }
+
     public void Tick()
     {
-        Changed(nameof(Elapsed), nameof(Playing), nameof(InIntro));
+        if (!Playing && Auditioning) player!.Cursor.SetAudition(false);
+        Changed(nameof(Elapsed), nameof(Playing), nameof(InIntro), nameof(Auditioning), nameof(AuditionLabel));
         TimelineChanged?.Invoke();
     }
 
@@ -672,7 +736,8 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         ? GameFolders.Output(AppFolders.Root, game.Output, game.Name)
         : throw new InvalidOperationException("Select a game before exporting.");
 
-    public async Task<string?> ExportAsync(string modName, IReadOnlyList<SongEdit> selected)
+    public async Task<(string Package, string Project)?> ExportAsync(string modName, IReadOnlyList<SongEdit> selected,
+        PakOverwrite? overwrite = null)
     {
         if (!CanExport || Game is not { } game) return null;
         if (!File.Exists(game.Ffmpeg))
@@ -693,17 +758,17 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
             var (_, output) = await Task.Run(() =>
             {
                 GameFolders.CreateOutputDirectory(directory);
-                return OmegaStrikersPackage.ModPaths(directory, modName);
+                return OmegaStrikersPackage.ModPaths(directory, modName, allowExistingPackage: overwrite != null);
             }, op.Token);
             var progress = new Progress<string>(message => { if (export == op) Status = message; });
-            await Task.Run(() => ModBatch.ExportAsync(settings, selected, output, progress, op.Token), op.Token);
+            string project = await Task.Run(() => ModBatch.ExportAsync(settings, selected, output, progress, op.Token, overwrite), op.Token);
             var modified = tracks.Where(t => songs[(game.Name, t)].Modified).ToArray();
             // Exporting a copy must not redirect the next Save away from the open project.
-            if (SaveTarget == null && selected.Count == modified.Length && !HasUnavailableEdits() &&
+            if (SaveTarget == null && selected.Count == modified.Length && !HasUnavailableEdits(game.Name, tracks) &&
                 modified.All(t => !HasExtraLoops(t, songs[(game.Name, t)])))
-                MarkSaved(ModProject.CompanionPath(output));
+                MarkSaved(game.Name, project);
             Status = $"Verified {selected.Count} song(s) and saved project   ·   {output}";
-            return output;
+            return (output, project);
         }
         catch (OperationCanceledException) { Status = "Export cancelled. No mod installed."; return null; }
         finally { export = null; Changed(); }
@@ -723,16 +788,29 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         if (op == loading)
         {
             loading = null;
+            loadingStopped?.TrySetResult();
+            loadingStopped = null;
             Changed();
         }
         op.Dispose();
     }
 
+    // Let decoders and loudness analysis clean up before reviewing edits or disposing their input files.
+    internal Task StopLoadingAsync()
+    {
+        if (loading == null) return Task.CompletedTask;
+        var done = loadingStopped ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+        loading.Cancel();
+        return done.Task;
+    }
+
     private void ClearAudio()
     {
+        suggestion = null;
         player?.Dispose();
         player = null;
         Audio = null;
+        View = default;
         selectedRegion = 0;
         Default = new("Full track", 0, 0, RepeatMode.Off);
         TimelineChanged?.Invoke();

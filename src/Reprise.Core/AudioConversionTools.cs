@@ -73,7 +73,7 @@ internal sealed class AudioConversionTools(string ffmpeg, string encoderPath,
 
     internal static string[] Wav2WemArguments(string wave, string target) => [wave, "-o", target];
 
-    internal static async Task RunAsync(string tool, string directory, string[] arguments, CancellationToken token)
+    internal static async Task<string> RunAsync(string tool, string directory, string[] arguments, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(Path.GetFullPath(tool))
@@ -113,6 +113,7 @@ internal sealed class AudioConversionTools(string ffmpeg, string encoderPath,
         string log = $"{await stderr} {await stdout}".Trim();
         if (process.ExitCode != 0)
             throw new InvalidDataException($"{Path.GetFileName(tool)} exited with {process.ExitCode}. {log}");
+        return log;
     }
 
     // Drain both pipes concurrently even after reaching the diagnostic limit.

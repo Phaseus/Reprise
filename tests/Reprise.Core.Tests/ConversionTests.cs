@@ -80,13 +80,78 @@ public sealed class ConversionTests : IDisposable
     }
 
     [Fact]
+    public async Task ConfirmedReexportReplacesOnlyTheNamedPakAndKeepsPriorProjects()
+    {
+        string pak = OmegaStrikersPackage.ModPaths(root.FullName, "S4League").Package;
+        Assert.Equal("OmegaStrikers-Windows_S4League_P.pak", Path.GetFileName(pak));
+        Task<string> Export(uint id, PakOverwrite? overwrite = null) =>
+            ModBatch.ExportAsync(Settings, [Single(id)], pak, null, default, BankHash, tools, overwrite);
+        string first = await Export(57);
+        byte[] previous = File.ReadAllBytes(first);
+        // A legacy conversion folder with the same name must remain untouched.
+        string folder = root.CreateSubdirectory("S4League").FullName;
+        Assert.Throws<IOException>(() => OmegaStrikersPackage.ModPaths(root.FullName, "S4League"));
+        Assert.Equal(pak, OmegaStrikersPackage.ModPaths(root.FullName, "S4League", allowExistingPackage: true).Package);
+        await Assert.ThrowsAsync<IOException>(() => Export(58));
+        string second = await Export(58, new(pak));
+        Assert.EndsWith(" (2).reprise", second);
+        Assert.Equal(previous, File.ReadAllBytes(first));
+        Assert.Equal(58u, Assert.Single(await ModProject.ListMediaAsync(second, default)));
+        Assert.Contains("Media/58.wem", OmegaStrikersPackage.ListFiles(pak));
+        Assert.DoesNotContain("Media/57.wem", OmegaStrikersPackage.ListFiles(pak));
+        Assert.EndsWith(" (3).reprise", await Export(57, new(pak)));
+        Assert.True(Directory.Exists(folder));
+        Assert.Equal(58u, Assert.Single(await ModProject.ListMediaAsync(second, default)));
+    }
+
+    [Fact]
+    public async Task FailedOrCancelledOverwriteLeavesTheOriginalPakIntact()
+    {
+        File.WriteAllText(Package, "original");
+        var approved = new PakOverwrite(Package);
+        tools.Fault = "failed";
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            ModBatch.ExportAsync(Settings, [Single(58)], Package, null, default, BankHash, tools, approved));
+        Assert.Equal("original", File.ReadAllText(Package));
+        tools.Fault = null;
+        using var cancel = new CancellationTokenSource();
+        tools.Cancel = cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ModBatch.ExportAsync(Settings, [Single(58)], Package, null, cancel.Token, BankHash, tools, approved));
+        Assert.Equal("original", File.ReadAllText(Package));
+        Assert.False(File.Exists(Project));
+        Assert.Empty(root.GetDirectories());
+    }
+
+    [Fact]
+    public async Task OverwriteDoesNotFollowAChangedOrRedirectedDestination()
+    {
+        File.WriteAllText(Package, "before");
+        var approved = new PakOverwrite(Package);
+        File.AppendAllText(Package, " changed");
+        await Assert.ThrowsAsync<IOException>(() =>
+            ModBatch.ExportAsync(Settings, [Single(58)], Package, null, default, BankHash, tools, approved));
+        string other = Path.Combine(root.FullName, "other.pak");
+        File.Copy(Package, other);
+        Assert.Throws<IOException>(() => OmegaStrikersPackage.CheckDestination(other, "", new(Package)));
+        Assert.Equal("before changed", File.ReadAllText(Package));
+        Assert.Null(tools.Decoded);
+        foreach (string folder in new[] { "Paks", "Original", "ReplacementAudio", "Extracted" })
+        {
+            string protectedPath = Path.Combine(root.CreateSubdirectory(folder).FullName, "mod.pak");
+            File.Copy(Package, protectedPath);
+            Assert.Throws<IOException>(() => new PakOverwrite(protectedPath));
+        }
+    }
+
+    [Fact]
     public async Task ProjectRestoresFullSourcesButSameNamedPakAlwaysRequiresItsOwnDecoder()
     {
         var edit = Single(58) with
         {
-            IntroId = 57, Selection = 2, Fades = new(120, 50),
+            IntroId = 57, Selection = 2, Fades = new(120, 50), VolumeMatch = new(-20, -15, -2),
             Loops = [new("Alternate", 100, 48000, RepeatMode.RepeatOnce),
-                new("Active", 14000, 42000, RepeatMode.Continuous) { RepeatFromStart = true }]
+                new("Active", 14000, 42000, RepeatMode.Continuous) { RepeatFromStart = true, CrossfadeMs = 35 }]
         };
         await ModBatch.ExportAsync(Settings, [edit], Package, null, default, BankHash, tools);
         LibraryTrack[] library = [new(58, "Theme", null, request.BankPath, null, 57, 100, true, null)];
@@ -99,6 +164,7 @@ public sealed class ConversionTests : IDisposable
             Assert.Equal(edit.Selected, restored.Selected);
             Assert.Equal(edit.Loops, restored.Loops);
             Assert.Equal(edit.Fades, restored.Fades);
+            Assert.Equal(edit.VolumeMatch, restored.VolumeMatch);
             Assert.Equal(File.ReadAllBytes(request.ReplacementPath), File.ReadAllBytes(source));
         }
         Assert.False(File.Exists(source));
@@ -612,25 +678,81 @@ public sealed class ConversionTests : IDisposable
         Assert.Contains(report.Diagnostics, d => d.Severity == Severity.Error && d.Chunk == "HIRC");
     }
 
-    [Fact]
-    public async Task PreviewAndSplitExportApplyTheSameFadesThroughB()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PreviewAndSplitExportApplyTheSameFadesAndGainThroughB(bool matchVolume)
     {
         var fades = new AudioFades(400, 200);
+        VolumeMatch? match = matchVolume ? new(-22, -16, -1) : null;
         var loop = new LoopRegion("Loop", 12000, 36000, RepeatMode.Continuous);
-        await ConvertSet(request with { CustomLoop = loop, Fades = fades });
+        await ConvertSet(request with { CustomLoop = loop, Fades = fades, VolumeMatch = match });
         byte[] source = tools.Decoded!;
         var cursor = new PreviewCursor(new(source, 48000, 2, [], null));
         cursor.SetRegion(loop);
         cursor.SetFades(fades);
+        cursor.SetVolumeMatch(match);
         byte[] preview = new byte[loop.End * 4];
         Assert.Equal(preview.Length, cursor.Read(preview));
         Assert.Equal(preview, tools.Combined.ToArray());
         Assert.Equal(0, BitConverter.ToInt32(preview, 0));
         Assert.Equal(0, BitConverter.ToInt32(preview, preview.Length - 4));
-        Assert.Equal(source[80000..88000], preview[80000..88000]);
+        if (!matchVolume) Assert.Equal(source[80000..88000], preview[80000..88000]);
+        else Assert.Equal((short)Math.Round(BitConverter.ToInt16(source, 80000) * Math.Pow(10, -.3)),
+            BitConverter.ToInt16(preview, 80000));
         byte[] repeat = new byte[400];
         cursor.Read(repeat);
         Assert.Equal(preview[(loop.Start * 4)..(loop.Start * 4 + 400)], repeat);
+    }
+
+    [Fact]
+    public async Task CrossfadeUsesTheResampledReturnFrameAndSampleRate()
+    {
+        File.WriteAllBytes(request.BankPath, Pair());
+        File.WriteAllBytes(Path.Combine(root.FullName, "57.wem"), Riff(Format(4005, 40000, 1), Data()));
+        var loop = new LoopRegion("Custom", 12001, 24001, RepeatMode.Continuous) { CrossfadeMs = 10 };
+        var result = await ConvertSet(request with { CustomLoop = loop });
+        Assert.Equal(10001, result.Bank.SplitSample);
+        Assert.Equal(20001, result.Pcm.SampleCount);
+        byte[] source = tools.Decoded!;
+        byte[] encoded = tools.Combined.ToArray();
+        Assert.Equal(source[..(19601 * 2)], encoded[..(19601 * 2)]);
+        Assert.Equal(source[(10000 * 2)..(10001 * 2)], encoded[^2..]);
+        Assert.False(source[(19700 * 2)..(20001 * 2)].SequenceEqual(encoded[(19700 * 2)..]));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task CrossfadeMatchesPlaybackAcrossSplitsAndBufferBoundaries(bool pair, bool full)
+    {
+        if (!pair) File.WriteAllBytes(request.BankPath, SinglePlaylist());
+        // On full repeat the blend straddles the physical split between the two WEMs.
+        var loop = new LoopRegion("Loop", full ? 31000 : 12000, 36000, RepeatMode.Continuous)
+            { RepeatFromStart = full, CrossfadeMs = 200 };
+        var match = new VolumeMatch(-18, -12, -1);
+        var fades = new AudioFades(100, 50);
+        var result = await ConvertSet(request with { CustomLoop = loop, RepeatFullSong = full && pair,
+            IntroId = pair ? 57u : null, Fades = fades, VolumeMatch = match });
+        Assert.Equal(36000, result.Pcm.SampleCount);
+        Assert.Equal(pair ? loop.Start : loop.ReturnFrame, pair ? result.Bank.SplitSample : result.Bank.SingleFileReturnFrame);
+        var cursor = new PreviewCursor(new(tools.Decoded!, 48000, 2, [], null));
+        cursor.SetFades(fades);
+        cursor.SetVolumeMatch(match);
+        cursor.SetRegion(loop);
+        byte[] preview = new byte[loop.End * 4];
+        for (int offset = 0; offset < preview.Length; offset += 1204)
+        {
+            var chunk = preview.AsSpan(offset, Math.Min(1204, preview.Length - offset));
+            Assert.Equal(chunk.Length, cursor.Read(chunk));
+        }
+        Assert.Equal(tools.Combined.ToArray(), preview);
+        var audition = new byte[(loop.End - loop.ReturnFrame) * 4];
+        cursor.SetAudition(true);
+        cursor.Read(audition);
+        Assert.Equal(preview[(loop.ReturnFrame * 4)..], audition);
     }
 
     [Fact]

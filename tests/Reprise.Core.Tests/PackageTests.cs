@@ -67,6 +67,49 @@ public sealed class PackageTests : IDisposable
         MusicReconciler.OpenAsync(Original, paths, referenceHash, default);
 
     [Fact]
+    public async Task CombinedPakCanReplaceAnOldOutputButNeverAnInput()
+    {
+        string first = await MediaOnly("first", 58, 12000, true);
+        string second = await MediaOnly("second", 58, 24000, false);
+        using var session = await Open(first, second);
+        var choices = new Dictionary<uint, string> { [58] = second };
+        byte[] before = File.ReadAllBytes(first);
+        await Assert.ThrowsAsync<IOException>(() => session.WriteAsync(first, choices, overwrite: new(first)));
+        Assert.Equal(before, File.ReadAllBytes(first));
+        File.WriteAllText(Output, "old");
+        var files = await session.WriteAsync(Output, choices, overwrite: new(Output));
+        Assert.Equal(session.Options.Single(o => o.Package == second).Sha256, Assert.Single(files).Sha256);
+        Assert.Contains("Media/58.wem", OmegaStrikersPackage.ListFiles(Output));
+    }
+
+    [Fact]
+    public async Task PreviewResolvesExactSessionCandidateAndNeverChangesTheChoice()
+    {
+        string first = await MediaOnly("first", 58, 12000, true);
+        string second = await MediaOnly("second", 58, 24000, false);
+        var inputs = new[] { first, second }.ToDictionary(p => p, File.ReadAllBytes);
+        using var session = await Open(first, second);
+        var a = session.Options.Single(o => o.Package == first);
+        var b = session.Options.Single(o => o.Package == second);
+        string copy = session.MediaPath(a);
+        Assert.NotEqual(copy, session.MediaPath(b));
+        Assert.Equal(a.Sha256, await ModProject.HashAsync(copy, default));
+        Assert.Equal(b.Sha256, await ModProject.HashAsync(session.MediaPath(b), default));
+        using var other = await Open(first, second);
+        await Assert.ThrowsAsync<InvalidDataException>(() => session.PreviewAsync(other.Options.First(), ""));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.PreviewAsync(a, "", new(true)));
+        var decoder = await Assert.ThrowsAsync<IOException>(() => session.PreviewAsync(b, ""));
+        Assert.Contains("vgmstream-cli", decoder.Message);
+        File.WriteAllBytes(copy, [0]);
+        var changed = await Assert.ThrowsAsync<InvalidDataException>(() => session.PreviewAsync(a, ""));
+        Assert.Contains("changed", changed.Message);
+        await Assert.ThrowsAsync<InvalidDataException>(() => session.WriteAsync(Output, new Dictionary<uint, string>()));
+        var files = await session.WriteAsync(Output, new Dictionary<uint, string> { [58] = second });
+        Assert.Equal(b.Sha256, Assert.Single(files).Sha256);
+        foreach (var pair in inputs) Assert.Equal(pair.Value, File.ReadAllBytes(pair.Key));
+    }
+
+    [Fact]
     public async Task ReconcileSelectsConflictingTrackAndPreservesUnrelatedMediaAndInputs()
     {
         string intro = await SingleMod(57, 12000);

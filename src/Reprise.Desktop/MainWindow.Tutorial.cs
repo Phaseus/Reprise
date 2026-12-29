@@ -77,7 +77,7 @@ public partial class MainWindow
                 TutorialTopic.Bank => SoundSearch,
                 TutorialTopic.Replace => ImportButton,
                 TutorialTopic.Loop => AddLoop,
-                TutorialTopic.Listen => PlayFromA,
+                TutorialTopic.Listen => Model.CanAudition ? AuditionLoop : PlayFromA,
                 TutorialTopic.Fades => FadeIn,
                 TutorialTopic.Export => ExportButton,
                 TutorialTopic.Reconcile => ReconcileButton,

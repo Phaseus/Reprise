@@ -35,9 +35,18 @@ public sealed record ProjectFile(string FilePath, DateTime Modified, long Bytes)
     }
 }
 
+internal enum CloseChoice { Cancel, Save, Discard }
+
+internal sealed record PendingProject(GameSettings Game, string? Target, string[] ChangedTracks, string? SaveIssue)
+{
+    public string Title => Path.GetFileNameWithoutExtension(Target) ?? "Untitled project";
+}
+
 public sealed partial class Workspace
 {
     private readonly Dictionary<string, string> activeProjects = [];
+    // A close-time save uses the last scan for that game, including tracks hidden by filters.
+    private readonly Dictionary<string, (GameSettings Game, IReadOnlyList<LibraryTrack> Tracks)> openLibraries = [];
     private sealed record SavedLoops(int Selection, LoopRegion[] Regions)
     {
         public SavedLoops(LoopList loops) : this(loops.Selection, loops.ToArray()) { }
@@ -45,24 +54,50 @@ public sealed partial class Workspace
     }
 
     // Keep editor values only. Decoded audio, playback position and preview mode are transient.
-    private sealed record SavedSong(string? Replacement, bool Full, bool ThemeOnly, AudioFades Fades,
+    private sealed record SavedSong(string? Replacement, bool Full, bool ThemeOnly, AudioFades Fades, VolumeMatch? VolumeMatch,
         SavedLoops Original, SavedLoops Set, SavedLoops Imported)
     {
-        public SavedSong(Song song) : this(song.Replacement, song.Full, song.ThemeOnly, song.Fades,
+        public SavedSong(Song song) : this(song.Replacement, song.Full, song.ThemeOnly, song.Fades, song.VolumeMatch,
             new(song.OriginalLoops), new(song.SetLoops), new(song.ReplacementLoops)) { }
 
         public bool Matches(Song song) => Replacement == song.Replacement && Full == song.Full &&
-            ThemeOnly == song.ThemeOnly && Fades == song.Fades && Original.Matches(song.OriginalLoops) &&
+            ThemeOnly == song.ThemeOnly && Fades == song.Fades && VolumeMatch == song.VolumeMatch && Original.Matches(song.OriginalLoops) &&
             Set.Matches(song.SetLoops) && Imported.Matches(song.ReplacementLoops);
     }
     public IReadOnlyList<ProjectFile> Projects { get; private set; } = [];
     public string ProjectFolder { get; private set; } = "";
     public string ProjectMessage { get; private set; } = "Select a game to see its projects and archives.";
     public bool HasGame => Game != null;
-    internal string? SaveTarget => Game != null && activeProjects.GetValueOrDefault(Game.Name) is { } path &&
+    internal string? SaveTarget => Game == null ? null : SaveTargetFor(Game.Name);
+    private string? SaveTargetFor(string game) => activeProjects.GetValueOrDefault(game) is { } path &&
         path.EndsWith(".reprise", StringComparison.OrdinalIgnoreCase) ? path : null;
-    public bool HasUnsavedChanges => Game is { } game && songs.Any(pair => pair.Key.Game == game.Name &&
-        (pair.Value.Saved is { } saved ? !saved.Matches(pair.Value) : pair.Value.Modified));
+    public bool HasUnsavedChanges => Game is { } game && songs.Any(pair => pair.Key.Game == game.Name && pair.Value.Unsaved);
+    internal bool HasPendingProjects => songs.Values.Any(song => song.Unsaved);
+
+    internal async Task<bool> ReviewProjectsAsync(Func<PendingProject, Task<CloseChoice>> ask,
+        Func<PendingProject, Task<bool>> save)
+    {
+        // Discard is permission to exit only. A later Cancel must leave every draft intact.
+        var pending = songs.Where(pair => pair.Value.Unsaved).GroupBy(pair => pair.Key.Game)
+            .OrderByDescending(group => group.Key == Game?.Name).ToArray();
+        foreach (var group in pending)
+        {
+            var (game, library) = openLibraries[group.Key];
+            string? issue = null;
+            if (HasUnavailableEdits(game.Name, library))
+                issue = "Restore the missing tracks before saving.";
+            else if (!library.Any(track => songs[(game.Name, track)].Modified))
+                issue = "All edits were reverted. The saved project stays unchanged because empty projects cannot be saved.";
+            else if (FindBank(library) == null || library.Any(t => !t.CanPackage && songs[(game.Name, t)].Modified))
+                issue = "This project includes preview-only tracks outside a supported bank. Cancel to keep editing.";
+            var project = new PendingProject(game, SaveTargetFor(game.Name),
+                group.Select(pair => pair.Key.Track.Title).ToArray(), issue);
+            var choice = await ask(project);
+            if (choice == CloseChoice.Discard) continue;
+            if (choice != CloseChoice.Save || issue != null || !await save(project)) return false;
+        }
+        return true;
+    }
     public string ProjectTitle => Game == null ? "No game selected" :
         Path.GetFileNameWithoutExtension(activeProjects.GetValueOrDefault(Game.Name)) ?? "Untitled project";
     private static readonly string AppVersion = typeof(Workspace).Assembly.GetName().Version!.ToString(3);
@@ -96,18 +131,18 @@ public sealed partial class Workspace
         }, token);
     }
 
-    private void MarkSaved(string path)
+    private void MarkSaved(string game, string path)
     {
-        activeProjects[Game!.Name] = path;
+        activeProjects[game] = path;
         foreach (var (key, song) in songs)
-            if (key.Game == Game.Name) song.Saved = song.Modified ? new(song) : null;
+            if (key.Game == game) song.Saved = song.Modified ? new(song) : null;
     }
 
     // A rescan can hide an edited track until its original bank or profile is restored.
-    private bool HasUnavailableEdits()
+    private bool HasUnavailableEdits(string game, IReadOnlyList<LibraryTrack> library)
     {
-        var available = tracks.ToHashSet();
-        return songs.Any(pair => pair.Key.Game == Game!.Name && pair.Value.Modified && !available.Contains(pair.Key.Track));
+        var available = library.ToHashSet();
+        return songs.Any(pair => pair.Key.Game == game && pair.Value.Modified && !available.Contains(pair.Key.Track));
     }
 
     internal async Task RefreshProjectsAsync()
@@ -135,33 +170,41 @@ public sealed partial class Workspace
         finally { Finish(op); }
     }
 
-    internal async Task<bool> SaveProjectAsync(string name, string? replacePath = null)
+    internal Task<bool> SaveProjectAsync(string name, string? replacePath = null) =>
+        Game == null ? Task.FromResult(false) : SaveProjectAsync(Game, name, replacePath);
+
+    internal async Task<bool> SaveProjectAsync(GameSettings game, string name, string? replacePath)
     {
-        if (!CanExport || Game == null) return false;
-        if (HasUnavailableEdits())
+        if (IsWorking) return false;
+        var library = openLibraries[game.Name].Tracks;
+        if (HasUnavailableEdits(game.Name, library))
             throw new InvalidDataException("Some edited tracks are missing. Restore the previous game folder and profile before saving.");
-        var settings = ModSettingsFor(Game);
-        string directory = ExportDirectory;
-        var edits = ExportItems().Select(item => item.Edit).ToArray();
+        var edits = ExportItems(game.Name, library).Select(item => item.Edit).ToArray();
+        if (edits.Length == 0) return false;
+        var settings = ModSettingsFor(game, library);
+        string directory = GameFolders.Output(AppFolders.Root, game.Output, game.Name);
+        if (replacePath != null && activeProjects.Any(pair => pair.Key != game.Name &&
+            string.Equals(Path.GetFullPath(pair.Value), Path.GetFullPath(replacePath), StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("This project is also open in another game. Use Save as with a different name.");
         foreach (var set in edits.Where(edit => edit.IntroId != null))
         {
             if (!edits.Any(edit => edit.Id == set.IntroId)) continue;
-            var intro = tracks.First(t => t.Id == set.IntroId);
-            var theme = tracks.First(t => t.Id == set.Id);
+            var intro = library.First(t => t.Id == set.IntroId);
+            var theme = library.First(t => t.Id == set.Id);
             throw new InvalidDataException($"“{intro.Title}” has its own edits and is also part of “{theme.SetName ?? theme.Title}”. " +
                 $"To keep the set, select “{intro.Title}” in the library and choose Revert track. " +
                 $"To keep the individual intro instead, select “{theme.Title}” and choose Revert set.");
         }
-        foreach (var item in tracks)
+        foreach (var item in library)
         {
-            var song = songs[(Game.Name, item)];
+            var song = songs[(game.Name, item)];
             if (!song.Modified) continue;
             if (!item.CanPackage || item.BankPath != settings.Bank)
                 throw new InvalidDataException($"{item.Title} is outside the supported music bank. No project was saved.");
             if (HasExtraLoops(item, song))
                 throw new InvalidDataException($"{item.Title} has separate original preview loops. Remove those loops before saving the active source.");
             if (song.Replacement == null && item.IntroId != null &&
-                (song.SetLoops.Frames == 0 || !tracks.Any(t => t.Id == item.IntroId && t.BankPath == item.BankPath && t.AudioPath != null)))
+                (song.SetLoops.Frames == 0 || !library.Any(t => t.Id == item.IntroId && t.BankPath == item.BankPath && t.AudioPath != null)))
                 throw new InvalidDataException($"Open the set editor for {item.Title} before saving.");
         }
         using var op = new CancellationTokenSource();
@@ -173,7 +216,7 @@ public sealed partial class Workspace
             string path = await Task.Run(() => replacePath == null
                 ? ModProject.SaveAsync(settings, edits, directory, name, op.Token)
                 : ModProject.ReplaceAsync(settings, edits, replacePath, op.Token), op.Token);
-            MarkSaved(path);
+            MarkSaved(game.Name, path);
             Status = $"Saved project   ·   {path}";
             return true;
         }

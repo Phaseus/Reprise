@@ -42,9 +42,34 @@ internal sealed class ExportDialog : Window
     }
 
     public SongEdit[] SelectedSongs { get; private set; } = [];
+    public PakOverwrite? Overwrite { get; private set; }
+
+    internal static Task<bool> ConfirmEditsAsync(Window owner, string action, string message, string titles, string cancelText)
+    {
+        var cancel = new Button { Content = cancelText, IsCancel = true };
+        var replace = new Button { Content = action };
+        var dialog = new Window
+        {
+            Title = action + "?", Width = 440, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(20), Spacing = 14,
+                Children =
+                {
+                    new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                    new ScrollViewer { MaxHeight = 250, Content = new TextBlock { Text = titles, TextWrapping = TextWrapping.Wrap } },
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { cancel, replace } }
+                }
+            }
+        };
+        cancel.Click += (_, _) => dialog.Close(false);
+        replace.Click += (_, _) => dialog.Close(true);
+        return dialog.ShowDialog<bool>(owner);
+    }
 
     public ExportDialog(string directory, string suggestion, bool combined = false, IReadOnlyList<ExportItem>? items = null,
-        bool projectOnly = false)
+        bool projectOnly = false, IReadOnlySet<string>? inputPackages = null)
     {
         Title = projectOnly ? "Save project as" : items == null ? "Export mod" : "Confirm export";
         Width = items == null ? 510 : 650;
@@ -107,7 +132,7 @@ internal sealed class ExportDialog : Window
         };
         Opened += (_, _) => { name.Focus(); name.SelectAll(); };
         cancel.Click += (_, _) => Close(null);
-        export.Click += (_, _) =>
+        export.Click += async (_, _) =>
         {
             try
             {
@@ -119,16 +144,29 @@ internal sealed class ExportDialog : Window
                     Close(value);
                     return;
                 }
-                var paths = OmegaStrikersPackage.ModPaths(directory, value);
-                if (items != null)
+                var paths = OmegaStrikersPackage.ModPaths(directory, value, allowExistingPackage: true);
+                if (inputPackages?.Contains(Path.GetFullPath(paths.Package)) == true)
+                    throw new IOException("Choose a different name. The output cannot replace an input Pak.");
+                if (items != null) ModProject.ValidateSet(SelectedSongs);
+                if (File.Exists(paths.Package))
                 {
-                    ModProject.ValidateSet(SelectedSongs);
-                    if (Path.Exists(ModProject.CompanionPath(paths.Package)) || Path.Exists(Path.ChangeExtension(paths.Package, ".reprise")))
-                        throw new IOException("A project with this name exists. Choose another name.");
+                    var existing = new PakOverwrite(paths.Package);
+                    string message = "This Pak already exists. Choose a different name to keep both, or overwrite it after the new Pak passes verification.";
+                    if (!combined) message += " Existing projects stay intact. The new project gets a numbered name if needed.";
+                    if (!await ConfirmEditsAsync(this, "Overwrite Pak", message, paths.Package, "Change name"))
+                    {
+                        name.Focus();
+                        name.SelectAll();
+                        return;
+                    }
+                    Overwrite = existing;
                 }
+                else if (items != null && (Path.Exists(ModProject.CompanionPath(paths.Package)) ||
+                    Path.Exists(Path.ChangeExtension(paths.Package, ".reprise"))))
+                    throw new IOException("A project with this name exists. Choose another name.");
                 Close(value);
             }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException)
             {
                 error.Text = ex.Message;
                 name.Focus();

@@ -2,6 +2,34 @@ using System.Security.Cryptography;
 
 namespace Reprise.Core;
 
+/// <summary>Identifies the specific existing Pak shown in the overwrite prompt.</summary>
+public sealed class PakOverwrite
+{
+    private readonly string path;
+    private readonly long size;
+    private readonly DateTime modified;
+
+    public PakOverwrite(string package)
+    {
+        var file = new FileInfo(package);
+        path = file.FullName;
+        if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Choose a regular Pak file in the output folder.");
+        size = file.Length;
+        modified = file.LastWriteTimeUtc;
+        OmegaStrikersPackage.CheckDestination(path, "", this);
+    }
+
+    internal void Check(string destination)
+    {
+        var file = new FileInfo(destination);
+        if (file.FullName != path || !file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0 ||
+            file.Length != size || file.LastWriteTimeUtc != modified)
+            throw new IOException("The Pak changed since the overwrite prompt. Review the output and try again.");
+        SoundBankWriter.CheckOutputDirectory(file.Directory!);
+    }
+}
+
 public sealed record PackageReport(string OutputPath, string Sha256, long Size, string OriginalBankSha256,
     uint SourceId, uint? IntroId, bool RepeatFullSong, double? IntroMs, double MainMs,
     IReadOnlyList<PackagedFile> Files, IReadOnlyList<string> Warnings);
@@ -20,12 +48,14 @@ public static class OmegaStrikersPackage
         return entries.Select(entry => mount[Mount.Length..] + entry.Name).ToArray();
     }
 
-    public static (string Folder, string Package) ModPaths(string gameDirectory, string modName)
+    public static (string Folder, string Package) ModPaths(string gameDirectory, string modName,
+        bool allowExistingPackage = false)
     {
         string name = GameFolders.OutputName(modName);
 
         string folder = Path.Combine(gameDirectory, name);
         string package = Path.Combine(gameDirectory, $"OmegaStrikers-Windows_{name}_P.pak");
+        if (allowExistingPackage && File.Exists(package)) return (folder, package);
         if (Path.Exists(folder) || Path.Exists(package))
             throw new IOException("A mod with this name already exists. Choose a different name.");
         return (folder, package);
@@ -101,12 +131,23 @@ public static class OmegaStrikersPackage
         }
     }
 
-    internal static void CheckDestination(string path, string directory)
+    internal static void Publish(string staged, string output, PakOverwrite? overwrite)
+    {
+        if (overwrite == null) File.Move(staged, output, false);
+        else
+        {
+            overwrite.Check(output);
+            File.Replace(staged, output, null);
+        }
+    }
+
+    internal static void CheckDestination(string path, string directory, PakOverwrite? overwrite = null)
     {
         if (!Path.GetExtension(path).Equals(".pak", StringComparison.OrdinalIgnoreCase) ||
             Path.GetFileName(path).Contains(':'))
             throw new ArgumentException("Choose a new .pak file outside the game installation.");
-        SoundBankWriter.CheckNewDestination(path);
+        if (overwrite == null) SoundBankWriter.CheckNewDestination(path);
+        else overwrite.Check(path);
         for (var parent = Directory.GetParent(path); parent != null; parent = parent.Parent)
             if (parent.Name.Equals("Paks", StringComparison.OrdinalIgnoreCase) ||
                 parent.FullName.Equals(directory, StringComparison.OrdinalIgnoreCase))
