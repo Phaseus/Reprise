@@ -123,4 +123,4 @@ The selection belongs to the song during the current session and applies
 to conversion and package export. A continuous custom region on a
 supported replacement pair overrides preset timing until you select
 **Game loop** again.
-Saving edits to a project and revalidating them on reopen are planned.
+Projects save song edits and Reprise validates them when reopening a project.

@@ -3,7 +3,11 @@ using System.Security.Cryptography;
 namespace Reprise.Core;
 
 public sealed record ModSettings(string Bank, string Assets, string Ffmpeg, string EncoderPath, string Vgmstream,
-    WemEncoder Encoder = WemEncoder.Wav2Wem);
+    WemEncoder Encoder = WemEncoder.Wav2Wem)
+{
+    public ModMetadata? Metadata { get; init; }
+    public bool IncludePakMetadata { get; init; } = true;
+}
 
 public static class ModBatch
 {
@@ -18,6 +22,8 @@ public static class ModBatch
         PakOverwrite? overwrite = null)
     {
         ModProject.ValidateSet(songs);
+        settings.Metadata?.Validate();
+        var details = settings.IncludePakMetadata ? settings.Metadata : null;
         string output = Path.GetFullPath(package);
         OmegaStrikersPackage.CheckDestination(output, "", overwrite);
         string project = ProjectDestination(output, overwrite != null, token);
@@ -57,7 +63,8 @@ public static class ModBatch
                         song.VolumeMatch);
                     var converted = await ReplacementConverter.ConvertAsync(request, tools, token);
                     string part = stem + ".pak";
-                    await OmegaStrikersPackage.CreateAsync(stem, settings.Bank, part, referenceHash, token, converted);
+                    await OmegaStrikersPackage.CreateAsync(stem, settings.Bank, part, referenceHash, token, converted,
+                        songs.Count == 1 ? details : null);
                     packages.Add(part);
                     snapshots.Add(snapshot);
                 }
@@ -74,11 +81,11 @@ public static class ModBatch
                 using var session = await MusicReconciler.OpenAsync(settings.Bank, packages, referenceHash, token);
                 // Full-song repeat links the intro and theme. Select both from the same package.
                 var choices = session.Options.ToDictionary(option => option.Id, option => option.Package);
-                await session.WriteAsync(staged, choices, token);
+                await session.WriteAsync(staged, choices, token, metadata: details);
             }
             string hash = await ModProject.HashAsync(staged, token);
             string saved = Path.Combine(work.FullName, "edit.reprise");
-            await ModProject.WriteAsync(saved, referenceHash, hash, snapshots, token);
+            await ModProject.WriteAsync(saved, referenceHash, hash, snapshots, token, settings.Metadata);
             await ModProject.ReadAsync(saved, referenceHash, hash, null, token);
             token.ThrowIfCancellationRequested();
             // An overwrite applies only to the Pak. Preserve all earlier editable sources.

@@ -14,6 +14,9 @@ public sealed record SongEdit(uint Id, uint? IntroId, string AudioPath, int Sele
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public VolumeMatch? VolumeMatch { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TrackTitle { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public LoopRegion? Selected => Selection == 0 ? null : Loops[Selection - 1];
 
@@ -23,6 +26,8 @@ public sealed record SongEdit(uint Id, uint? IntroId, string AudioPath, int Sele
             Selection < 0 || Selection > Loops.Length)
             throw new InvalidDataException($"Invalid source or loop selection for {Id}.");
         Fades.Validate();
+        if (TrackTitle != null && !Tracklist.IsTitle(TrackTitle))
+            throw new InvalidDataException("Use a track title without a file path or line breaks.");
         VolumeMatch?.Validate();
         foreach (var region in Loops)
             if (region == null || region.Name == null || region.Name.Length > 100 ||
@@ -39,7 +44,9 @@ public static class ModProject
     private const long MaxSource = 1024L * 1024 * 1024;
     private static ReadOnlySpan<byte> Magic => "REPRISE1"u8;
     private sealed record Entry(SongEdit Edit, long Size, string Sha256);
-    private sealed record Manifest(string BankHash, string PakHash, Entry[] Entries);
+    private sealed record Manifest(string BankHash, string PakHash, Entry[] Entries,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        ModMetadata? Metadata = null);
 
     public static string CompanionPath(string package) =>
         Path.Combine(GameFolders.Projects(Path.GetDirectoryName(Path.GetFullPath(package))!),
@@ -113,7 +120,7 @@ public static class ModProject
                 sources.Add(source);
             }
             string staged = Path.Combine(work.FullName, "draft.reprise");
-            await WriteAsync(staged, referenceHash, "", sources, token);
+            await WriteAsync(staged, referenceHash, "", sources, token, settings.Metadata);
             await ReadAsync(staged, referenceHash, "", null, token);
             token.ThrowIfCancellationRequested();
             if (replace)
@@ -155,8 +162,9 @@ public static class ModProject
     }
 
     internal static async Task WriteAsync(string path, string bankHash, string pakHash, IReadOnlyList<SongEdit> edits,
-        CancellationToken token)
+        CancellationToken token, ModMetadata? metadata = null)
     {
+        metadata?.Validate();
         ValidateSet(edits);
         var entries = new List<Entry>();
         foreach (var edit in edits)
@@ -166,7 +174,7 @@ public static class ModProject
             string ext = Extension(Path.GetExtension(edit.AudioPath).ToLowerInvariant());
             entries.Add(new(edit with { AudioPath = ext }, size, await HashAsync(edit.AudioPath, token)));
         }
-        byte[] index = JsonSerializer.SerializeToUtf8Bytes(new Manifest(bankHash, pakHash, entries.ToArray()));
+        byte[] index = JsonSerializer.SerializeToUtf8Bytes(new Manifest(bankHash, pakHash, entries.ToArray(), metadata));
         if (index.Length > MaxIndex) throw new InvalidDataException("Project contains too many loop edits.");
         await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         output.Write(Magic);
@@ -181,6 +189,12 @@ public static class ModProject
             await file.CopyToAsync(output, token);
         }
         output.Flush(true);
+    }
+
+    public static async Task<ModMetadata?> ReadMetadataAsync(string path, CancellationToken token = default)
+    {
+        await using var input = File.OpenRead(path);
+        return (await ReadIndexAsync(input, token)).Metadata;
     }
 
     /// <summary>Lists target media from the saved index without extracting or decoding the sources.</summary>
@@ -214,6 +228,7 @@ public static class ModProject
             manifest.Entries.Any(e => e?.Edit == null || e.Size is <= 0 or > MaxSource) ||
             manifest.Entries.Sum(e => e.Size) != input.Length - input.Position)
             throw new InvalidDataException("Invalid project, truncated audio or incompatible original music bank.");
+        manifest.Metadata?.Validate();
         ValidateSet(manifest.Entries.Select(e => e.Edit).ToArray());
         foreach (var entry in manifest.Entries) Extension(entry.Edit.AudioPath);
         return manifest;
@@ -221,7 +236,7 @@ public static class ModProject
 
     // A null directory verifies a staged project without making a second copy of the sources.
     internal static async Task<SongEdit[]> ReadAsync(string path, string bankHash, string? pakHash, string? directory,
-        CancellationToken token)
+        CancellationToken token, Action<ModMetadata?>? onMetadata = null)
     {
         await using var input = File.OpenRead(path);
         var manifest = await ReadIndexAsync(input, token);
@@ -250,6 +265,7 @@ public static class ModProject
                 throw new InvalidDataException($"Project audio checksum mismatch for {entry.Edit.Id}.");
             if (file != null) edits[i] = entry.Edit with { AudioPath = file };
         }
+        onMetadata?.Invoke(manifest.Metadata);
         return edits;
     }
 }

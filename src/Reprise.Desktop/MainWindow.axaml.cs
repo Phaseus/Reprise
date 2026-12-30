@@ -130,7 +130,7 @@ public partial class MainWindow : Window
 
     private Task<CloseChoice> AskAboutProjectAsync(PendingProject project)
     {
-        string count = project.ChangedTracks.Length == 1 ? "1 changed track" : $"{project.ChangedTracks.Length} changed tracks";
+        string count = project.ChangedTracks.Length == 1 ? "1 changed item" : $"{project.ChangedTracks.Length} changed items";
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         var discard = new Button { Content = "Discard" };
         var save = new Button { Content = project.Target == null ? "Save as…" : "Save",
@@ -185,7 +185,10 @@ public partial class MainWindow : Window
         finally { updating = false; }
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    private async void UndoEdit(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.UndoAsync();
+    private async void RedoEdit(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => await Model.RedoAsync();
+
+    protected override async void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
         if (!e.Handled && e.Key == Key.S && e.KeyModifiers == KeyModifiers.Control &&
@@ -197,6 +200,14 @@ public partial class MainWindow : Window
             return;
         }
         if (!LibraryPage.IsVisible || e.Handled || e.Source is TextBox or ComboBox || Model.Exporting) return;
+        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.Z or Key.Y ||
+            e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key == Key.Z)
+        {
+            e.Handled = true;
+            if (e.Key == Key.Y || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) await Model.RedoAsync();
+            else await Model.UndoAsync();
+            return;
+        }
         if (Model.HasAudio && e.Key is Key.Add or Key.OemPlus)
         {
             Place.IsChecked = true;
@@ -289,6 +300,8 @@ public partial class MainWindow : Window
         using var cancellation = new CancellationTokenSource();
         var token = cancellation.Token;
         var summary = new TextBlock { Text = "Reading file list…", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var details = new Button { Content = "Mod details…", IsVisible = false };
+        Grid.SetRow(details, 2);
         var files = new ListBox();
         var close = new Button { Content = "Close", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };
         Grid.SetRow(files, 1);
@@ -300,7 +313,7 @@ public partial class MainWindow : Window
             Content = new Grid
             {
                 Margin = new(20), RowDefinitions = new("Auto,*,Auto"), RowSpacing = 14,
-                Children = { summary, files, close }
+                Children = { summary, files, details, close }
             }
         };
         close.Click += (_, _) => dialog.Close();
@@ -314,6 +327,12 @@ public partial class MainWindow : Window
                 summary.Text = project.IsArchive
                     ? $"Files in Pak ({rows.Length})" : $"Audio files targeted by saved edits ({rows.Length})";
                 files.ItemsSource = rows;
+                var metadata = await Task.Run(async () => project.IsArchive
+                    ? OmegaStrikersPackage.ReadMetadata(project.FilePath)
+                    : await ModProject.ReadMetadataAsync(project.FilePath, token), token);
+                if (token.IsCancellationRequested || metadata == null) return;
+                details.IsVisible = true;
+                details.Click += async (_, _) => await new MetadataDialog(metadata, readOnly: true).ShowDialog(dialog);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) { summary.Text = $"Could not list files. {ex.Message}"; }
@@ -505,6 +524,15 @@ public partial class MainWindow : Window
         catch (Exception ex) { Model.Status = ex.Message; }
     }
 
+    private async void EditDetails(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        var dialog = new MetadataDialog(Model.Metadata);
+        if (await dialog.ShowDialog<bool>(this)) Model.SetMetadata(dialog.Result);
+    }
+
+    private async void ShowTracklist(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await new TracklistDialog(Model.ExportItems()).ShowDialog(this);
+
     private async void Export(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (!Model.CanExport) return;
@@ -512,10 +540,11 @@ public partial class MainWindow : Window
         {
             if (Model.Playing) Model.TogglePlay();
             var items = Model.ExportItems();
-            var dialog = new ExportDialog(Model.ExportDirectory, Model.SuggestedModName, items: items);
+            var dialog = new ExportDialog(Model.ExportDirectory, Model.SuggestedModName, items: items, metadata: Model.Metadata);
             if (await dialog.ShowDialog<string?>(this) is not { } name) return;
+            Model.SetMetadata(dialog.Metadata);
             var selected = items.Where(item => dialog.SelectedSongs.Contains(item.Edit)).ToArray();
-            if (await Model.ExportAsync(name, dialog.SelectedSongs, dialog.Overwrite) is { } result)
+            if (await Model.ExportAsync(name, dialog.SelectedSongs, dialog.Overwrite, dialog.IncludeDetails) is { } result)
                 await ExportDialog.ShowResultAsync(this, result.Package,
                     $"Private project saved at {result.Project}\n\nPak with {selected.Length} song(s)", selected);
         }

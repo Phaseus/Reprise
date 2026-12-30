@@ -286,7 +286,7 @@ internal sealed class ReconcileDialog : Window
         {
             GameFolders.CreateOutputDirectory(directory);
             string output = OmegaStrikersPackage.ModPaths(directory, name, allowExistingPackage: dialog.Overwrite != null).Package;
-            await session.WriteAsync(output, choices, token, dialog.Overwrite);
+            await session.WriteAsync(output, choices, token, dialog.Overwrite, dialog.IncludeDetails ? dialog.Metadata : null);
             return output;
         }, token);
     }

@@ -65,6 +65,50 @@ public sealed class ConversionTests : IDisposable
     }
 
     [Fact]
+    public async Task ModDetailsKeepGameEntriesByteIdenticalAndProjectIndependentOfPakOptOut()
+    {
+        var details = new ModMetadata("音楽", "Author", "https://example.org/mod",
+            System.Buffers.Text.Base64Url.EncodeToString(new byte[256 * 256 * 4]), ModVersion: "v2.10.0-beta.3");
+        foreach (bool multi in new[] { false, true })
+        {
+            SongEdit[] songs = multi ? [Single(57), Single(58)] : [Single(58)];
+            byte[]? baseline = null;
+            foreach (bool share in new[] { false, true })
+            {
+                var settings = Settings with { Metadata = details, IncludePakMetadata = share };
+                string pak = Path.Combine(root.FullName, $"mix-{multi}-{share}.pak");
+                var project = await ModBatch.ExportAsync(settings, songs, pak, null, default, BankHash, tools);
+                LibraryTrack[] library = songs.Select(s => new LibraryTrack(s.Id, "Song", null, request.BankPath,
+                    null, null, null, true, null)).ToArray();
+                using var saved = await OpenedMod.OpenAsync(Settings, project, library, default, BankHash);
+                Assert.Equal(details, saved.Metadata);
+                Assert.Equal(details, await ModProject.ReadMetadataAsync(project));
+                Assert.Equal(share ? details : null, OmegaStrikersPackage.ReadMetadata(pak));
+                using var session = await MusicReconciler.OpenAsync(request.BankPath, [pak], BankHash, default, importing: true);
+                Assert.Equal(share ? details : null, session.ImportedDetails);
+                Assert.Equal(songs.Select(s => s.Id), session.Options.Select(o => o.Id));
+                var bytes = File.ReadAllBytes(pak);
+                if (!share)
+                {
+                    // The v3 footer begins 44 bytes from EOF. Its index offset ends the game data.
+                    int end = checked((int)System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(bytes.Length - 36)));
+                    baseline = bytes[..end];
+                }
+                else
+                {
+                    Assert.True(bytes.AsSpan(0, baseline!.Length).SequenceEqual(baseline));
+                    Assert.StartsWith("Reprise/", OmegaStrikersPackage.ListFiles(pak)[^1]);
+                    bytes[baseline.Length + 53] ^= 1;
+                    File.WriteAllBytes(pak, bytes);
+                    Assert.Throws<InvalidDataException>(() => OmegaStrikersPackage.ReadMetadata(pak));
+                    await Assert.ThrowsAsync<InvalidDataException>(() =>
+                        MusicReconciler.OpenAsync(request.BankPath, [pak], BankHash, default, importing: true));
+                }
+            }
+        }
+    }
+
+    [Fact]
     public async Task BatchCombinesTwoTracksWithoutLeavingConversionFolders()
     {
         var hash = BankHash;
@@ -149,7 +193,7 @@ public sealed class ConversionTests : IDisposable
     {
         var edit = Single(58) with
         {
-            IntroId = 57, Selection = 2, Fades = new(120, 50), VolumeMatch = new(-20, -15, -2),
+            IntroId = 57, Selection = 2, Fades = new(120, 50), VolumeMatch = new(-20, -15, -2), TrackTitle = "Artist — Song",
             Loops = [new("Alternate", 100, 48000, RepeatMode.RepeatOnce),
                 new("Active", 14000, 42000, RepeatMode.Continuous) { RepeatFromStart = true, CrossfadeMs = 35 }]
         };
@@ -165,6 +209,7 @@ public sealed class ConversionTests : IDisposable
             Assert.Equal(edit.Loops, restored.Loops);
             Assert.Equal(edit.Fades, restored.Fades);
             Assert.Equal(edit.VolumeMatch, restored.VolumeMatch);
+            Assert.Equal(edit.TrackTitle, restored.TrackTitle);
             Assert.Equal(File.ReadAllBytes(request.ReplacementPath), File.ReadAllBytes(source));
         }
         Assert.False(File.Exists(source));

@@ -17,7 +17,8 @@ internal sealed class ExportDialog : Window
         body.Children.Add(new SelectableTextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
         if (output != null)
             body.Children.Add(new SelectableTextBlock { Text = output, TextWrapping = TextWrapping.Wrap });
-        foreach (var song in songs)
+        var exported = songs.ToArray();
+        foreach (var song in exported)
         {
             body.Children.Add(new TextBlock { Text = song.Title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
             body.Children.Add(new TextBlock { Text = song.Detail, Classes = { "hint" }, TextWrapping = TextWrapping.Wrap });
@@ -38,6 +39,12 @@ internal sealed class ExportDialog : Window
             }
         };
         close.Click += (_, _) => dialog.Close();
+        if (output != null && exported.Length > 0)
+        {
+            var tracklist = new Button { Content = "Tracklist" };
+            tracklist.Click += async (_, _) => await new TracklistDialog(exported).ShowDialog(dialog);
+            body.Children.Insert(0, tracklist);
+        }
         return dialog.ShowDialog(owner);
     }
 
@@ -68,8 +75,11 @@ internal sealed class ExportDialog : Window
         return dialog.ShowDialog<bool>(owner);
     }
 
+    internal ModMetadata? Metadata { get; private set; }
+    internal bool IncludeDetails { get; private set; }
+
     public ExportDialog(string directory, string suggestion, bool combined = false, IReadOnlyList<ExportItem>? items = null,
-        bool projectOnly = false, IReadOnlySet<string>? inputPackages = null)
+        bool projectOnly = false, IReadOnlySet<string>? inputPackages = null, ModMetadata? metadata = null)
     {
         Title = projectOnly ? "Save project as" : items == null ? "Export mod" : "Confirm export";
         Width = items == null ? 510 : 650;
@@ -77,6 +87,16 @@ internal sealed class ExportDialog : Window
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var name = new TextBox { Text = suggestion, MaxLength = 100 };
+        Metadata = metadata;
+        var details = new Button { Content = "Mod details…" };
+        var include = new CheckBox { Content = "Include details in Pak", IsChecked = true, IsVisible = Metadata != null };
+        details.Click += async (_, _) =>
+        {
+            var editor = new MetadataDialog(Metadata);
+            if (!await editor.ShowDialog<bool>(this)) return;
+            Metadata = editor.Result;
+            include.IsVisible = Metadata != null;
+        };
         var error = new TextBlock { Foreground = Brush.Parse("#FFA8AC"), TextWrapping = TextWrapping.Wrap };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         var export = new Button { Content = projectOnly ? "Save project" : Title, Classes = { "primary" }, IsDefault = true };
@@ -86,13 +106,16 @@ internal sealed class ExportDialog : Window
             var count = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold };
             var all = new Button { Content = "Select all" };
             var none = new Button { Content = "Clear" };
+            var tracklist = new Button { Content = "Tracklist" };
+            tracklist.Click += async (_, _) =>
+                await new TracklistDialog(items.Where(item => SelectedSongs.Contains(item.Edit))).ShowDialog(this);
             var rows = new StackPanel { Spacing = 6 };
             var choices = new Dictionary<CheckBox, SongEdit>();
             void Update()
             {
                 SelectedSongs = choices.Where(p => p.Key.IsChecked == true).Select(p => p.Value).ToArray();
                 count.Text = $"Modified songs   ·   {SelectedSongs.Length} of {items.Count} selected";
-                export.IsEnabled = SelectedSongs.Length > 0;
+                tracklist.IsEnabled = export.IsEnabled = SelectedSongs.Length > 0;
                 error.Text = "";
             }
             foreach (var item in items)
@@ -109,7 +132,7 @@ internal sealed class ExportDialog : Window
             }
             all.Click += (_, _) => { foreach (var box in choices.Keys) box.IsChecked = box.IsEnabled; };
             none.Click += (_, _) => { foreach (var box in choices.Keys) box.IsChecked = false; };
-            review.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { count, all, none } });
+            review.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { count, all, none, tracklist } });
             review.Children.Add(new ScrollViewer { Content = rows, MaxHeight = 300 });
             Update();
         }
@@ -119,8 +142,10 @@ internal sealed class ExportDialog : Window
             Children =
             {
                 review,
-                new TextBlock { Text = projectOnly ? "Project name" : "Mod name", FontSize = 18, FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = projectOnly ? "Project name" : "Mod file name", FontSize = 18, FontWeight = FontWeight.SemiBold },
                 name,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, IsVisible = !projectOnly,
+                    Children = { details, include } },
                 new TextBlock { Text = combined ? $"Save one combined Pak in {directory}" :
                     projectOnly ? $"Save all edited songs and full source audio in a new private .reprise file in {GameFolders.Projects(directory)}. No Pak will be created." :
                     $"Save one Pak in {directory} and a private .reprise file in {GameFolders.Projects(directory)}. Projects include full source audio. Share only the Pak.",
@@ -137,6 +162,7 @@ internal sealed class ExportDialog : Window
             try
             {
                 string value = name.Text?.Trim() ?? "";
+                IncludeDetails = include.IsChecked == true;
                 if (projectOnly)
                 {
                     if (ModProject.ExistingProject(directory, value) == null)

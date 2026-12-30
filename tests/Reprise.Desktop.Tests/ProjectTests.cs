@@ -24,6 +24,141 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Fact]
+    public async Task UndoRedoRespectsSaveBaselineAndGroupsOneDrag()
+    {
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(1), "Saved.reprise",
+            _ => Task.FromResult(true), true, default));
+        Assert.False(model.CanUndo);
+        var original = model.Region;
+        model.SetHandleDrag(true);
+        model.MovePoint(true, 205);
+        model.MovePoint(true, 230);
+        model.MovePoint(true, 360);
+        model.SetHandleDrag(false);
+        Assert.True(model.HasUnsavedChanges);
+        await model.UndoAsync();
+        Assert.Equal(original, model.Region);
+        Assert.False(model.CanUndo);
+        Assert.False(model.HasUnsavedChanges);
+        await model.RedoAsync();
+        Assert.Equal(360, model.Region.Start);
+        await model.UndoAsync();
+        model.FadeInMs = 50;
+        Assert.False(model.CanRedo);
+        await model.UndoAsync();
+        Assert.Equal(10, model.FadeInMs);
+        Assert.False(model.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public async Task HistoryIsIsolatedAcrossSongsAndProjects()
+    {
+        await model.SelectTrackAsync(tracks[0]);
+        model.AddRegion();
+        model.AssistantOpen = true;
+        model.CrossfadeMs = 4;
+        model.AcceptSuggestion();
+        await model.SelectTrackAsync(tracks[1]);
+        Assert.False(model.CanUndo);
+        model.FadeOutMs = 50;
+        await model.SelectTrackAsync(tracks[0]);
+        await model.UndoAsync();
+        Assert.Equal(0, model.Region.CrossfadeMs);
+        Assert.True(model.IsCustom);
+        await model.UndoAsync();
+        Assert.False(model.IsCustom);
+        await model.RedoAsync();
+        await model.RedoAsync();
+        Assert.Equal(4, model.Region.CrossfadeMs);
+        await model.SelectTrackAsync(tracks[1]);
+        await model.UndoAsync();
+        Assert.Equal(0, model.FadeOutMs);
+        Assert.True(await model.NewProjectAsync(() => Task.FromResult(true)));
+        Assert.False(model.CanRedo);
+        await model.SelectTrackAsync(tracks[0]);
+        Assert.False(model.CanUndo);
+    }
+
+    [Fact]
+    public async Task UndoRefusesChangedAudioReimportedFromSamePath()
+    {
+        await model.SelectTrackAsync(tracks[0]);
+        var source = Path.Combine(root.FullName, "change.wav");
+        File.Copy(Wave, source);
+        await model.ImportAsync(source);
+        model.AddRegion();
+        var loop = model.Region;
+        using (var file = File.Create(source))
+        {
+            ConversionPcm.WriteHeader(file, 1, 48000, 4800);
+            file.Write(new byte[4800]);
+        }
+        await model.ImportAsync(source);
+        await model.UndoAsync();
+        Assert.Contains("duration or sample rate changed", model.Status);
+        Assert.False(model.IsCustom);
+        Assert.False(model.CanRedo);
+        File.Copy(Wave, source, true);
+        await model.UndoAsync();
+        Assert.Equal(loop, model.Region);
+    }
+
+    [Fact]
+    public async Task RestoringAudioKeepsTitlesAndLoopsAndRejectsMissingSources()
+    {
+        await model.SelectTrackAsync(tracks[0]);
+        var path = Path.Combine(root.FullName, "Artist - Title.wav");
+        File.Copy(Wave, path);
+        await model.ImportAsync(path);
+        Assert.Equal("Artist - Title", model.TrackTitle);
+        model.TrackTitle = "AC/DC — Edited";
+        model.AddRegion();
+        var loop = model.Region;
+        await model.ImportAsync(Wave);
+        File.Delete(path);
+        await model.UndoAsync();
+        Assert.Equal(Wave, model.ActivePath);
+        Assert.False(model.CanRedo);
+        Assert.Contains("Could not restore", model.Status);
+        File.Copy(Wave, path);
+        await model.UndoAsync();
+        Assert.Equal(path, model.ActivePath);
+        Assert.Equal(loop, model.Region);
+        var entry = Assert.Single(model.ExportItems()).Entry;
+        Assert.Equal("AC/DC — Edited", entry.Replacement);
+        Assert.Equal("One", entry.Original);
+        Assert.DoesNotContain(root.FullName, Tracklist.Format([entry], TracklistFormat.Plain, false));
+        await model.RedoAsync();
+        Assert.Equal("song", model.TrackTitle);
+        Assert.False(model.IsCustom);
+        await model.RevertAsync();
+        Assert.False(model.HasReplacement);
+        await model.UndoAsync();
+        Assert.Equal("song", model.TrackTitle);
+        Assert.True(model.Replacement);
+    }
+
+    [Fact]
+    public async Task HistoryRestoresMatchingWithoutNewAnalysisAndUnknownTitlesStayPrivate()
+    {
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(1, new(-18, -12, -1)), "Saved.reprise",
+            _ => Task.FromResult(true), true, default));
+        Assert.Equal("Unknown replacement", Assert.Single(model.ExportItems()).Entry.Replacement);
+        await model.ToggleVolumeMatchAsync();
+        Assert.False(model.VolumeMatched);
+        await model.UndoAsync();
+        Assert.True(model.VolumeMatched);
+        Assert.False(model.HasUnsavedChanges);
+        model.TrackTitle = "First";
+        model.TrackTitle = "First track";
+        await model.UndoAsync();
+        Assert.Equal("", model.TrackTitle);
+        Assert.False(model.HasUnsavedChanges);
+        await model.RedoAsync();
+        Assert.Equal("First track", model.TrackTitle);
+    }
+
+    [Fact]
     public async Task LoopAssistantKeepsProposalsOutOfSavesAndExportsUntilAccepted()
     {
         Assert.True(await model.ApplyModAsync(await PrepareAsync(1), "Mix.reprise",
@@ -294,6 +429,25 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Fact]
+    public async Task ShowsReleaseLabelsWithoutOpeningProjectsOrHidingUnsupportedFiles()
+    {
+        Directory.CreateDirectory(Projects);
+        var details = new ModMetadata(ModVersion: "v1.10.0");
+        await ModProject.WriteAsync(Path.Combine(Projects, "mix.reprise"), "bank", "",
+            [new(2, null, Wave, 0, [], false, default)], default, details);
+        await using (var stream = File.Create(Path.Combine(Output, "mix.pak")))
+        {
+            using var payload = new MemoryStream([1, 2, 3]);
+            await PakV3.WriteAsync(stream, OmegaStrikersPackage.Mount, [new("Media/2.wem", payload)], default, details);
+        }
+        File.WriteAllText(Path.Combine(Output, "unsupported.pak"), "bad");
+        await model.RefreshProjectsAsync();
+        Assert.Equal(3, model.Projects.Count);
+        Assert.Equal(2, model.Projects.Count(p => p.Description.Contains("Version v1.10.0")));
+        Assert.Null(model.Projects.Single(p => p.Name == "unsupported").ModVersion);
+    }
+
+    [Fact]
     public async Task ListsSavedTargetsAndPakEntriesWithoutChangingActiveEdits()
     {
         await model.SelectTrackAsync(tracks[0]);
@@ -435,13 +589,40 @@ public sealed class ProjectTests : IDisposable
         Assert.False(model.VolumeMatched);
     }
 
-    private async Task<OpenedMod> PrepareAsync(uint id, VolumeMatch? match = null)
+    [Fact]
+    public async Task DetailsAreProjectScopedAndIncludedInUnsavedPrompts()
+    {
+        var details = new ModMetadata("Mix", "Artist");
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(1, metadata: details), "Mix.reprise",
+            _ => Task.FromResult(true), true, default));
+        Assert.Equal(details, model.Metadata);
+        Assert.False(model.HasPendingProjects);
+        model.SetMetadata(details with { ModVersion = "2.0" });
+        Assert.True(model.HasUnsavedChanges);
+        model.SetMetadata(null);
+        Assert.True(model.HasUnsavedChanges);
+        Assert.False(await model.ReviewProjectsAsync(p =>
+        {
+            Assert.Equal(["Mod details"], p.ChangedTracks);
+            return Task.FromResult(CloseChoice.Cancel);
+        }, _ => throw new InvalidOperationException()));
+        model.SetMetadata(details);
+        Assert.False(model.HasUnsavedChanges);
+        Assert.True(await model.ApplyModAsync(await PrepareAsync(2, metadata: new("Other")), "Other.reprise",
+            _ => Task.FromResult(true), false, default));
+        Assert.Equal(details, model.Metadata);
+        Assert.True(await model.NewProjectAsync(() => Task.FromResult(true)));
+        Assert.Null(model.Metadata);
+        Assert.False(model.HasPendingProjects);
+    }
+
+    private async Task<OpenedMod> PrepareAsync(uint id, VolumeMatch? match = null, ModMetadata? metadata = null)
     {
         string hash = await ModProject.HashAsync(Bank, default);
         string file = Path.Combine(root.FullName, $"{Guid.NewGuid():N}.reprise");
         SongEdit edit = new(id, null, Wave, 1, [new("Custom", 200, 900, RepeatMode.Continuous)], false, new(10, 5))
             { VolumeMatch = match };
-        await ModProject.WriteAsync(file, hash, "", [edit], default);
+        await ModProject.WriteAsync(file, hash, "", [edit], default, metadata);
         return await OpenedMod.OpenAsync(new(Bank, root.FullName, "", "", ""), file, tracks, default, hash);
     }
 

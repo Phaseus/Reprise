@@ -15,6 +15,7 @@ public sealed class MusicReconciler : IDisposable
     private readonly List<Source> sources = [];
     private readonly List<string> mediaOnly = [];
     public IReadOnlyList<string> PackagesWithoutBank => mediaOnly;
+    internal ModMetadata? ImportedDetails { get; private set; }
     private readonly DirectoryInfo work = Directory.CreateTempSubdirectory("Reprise-Merge-");
     private readonly string original;
     private readonly BankReport baseline;
@@ -80,7 +81,8 @@ public sealed class MusicReconciler : IDisposable
 
     private async Task ReadAsync(string package, string directory, FileStream originalFile, CancellationToken token)
     {
-        var ids = await PakV3.ReadMusicAsync(package, directory, originalFile.Length, token);
+        var ids = await PakV3.ReadMusicAsync(package, directory, originalFile.Length, token,
+            details => ImportedDetails = details);
         string bank = Path.Combine(directory, "mus.bnk");
         var copy = File.Exists(bank)
             ? await MediaInspector.InspectAsync(bank, directory, token).SingleAsync(token) : null;
@@ -198,7 +200,7 @@ public sealed class MusicReconciler : IDisposable
     }
 
     public async Task<PackagedFile[]> WriteAsync(string destination, IReadOnlyDictionary<uint, string> choices,
-        CancellationToken token = default, PakOverwrite? overwrite = null)
+        CancellationToken token = default, PakOverwrite? overwrite = null, ModMetadata? metadata = null)
     {
         string output = Path.GetFullPath(destination);
         OmegaStrikersPackage.CheckDestination(output, work.FullName, overwrite);
@@ -259,7 +261,7 @@ public sealed class MusicReconciler : IDisposable
             await using (var pak = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             {
                 cleanup = true;
-                files = await PakV3.WriteAsync(pak, OmegaStrikersPackage.Mount, inputs.ToArray(), token);
+                files = await PakV3.WriteAsync(pak, OmegaStrikersPackage.Mount, inputs.ToArray(), token, metadata);
                 pak.Flush(true);
             }
             token.ThrowIfCancellationRequested();

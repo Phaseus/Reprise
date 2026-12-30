@@ -175,6 +175,7 @@ public sealed class Waveform : Control
             panOrigin = Fraction(point.X);
             panStart = m.View.Start;
         }
+        else if (dragging is DragMode.A or DragMode.B) m.SetHandleDrag(true);
         else if (dragging == DragMode.None)
         {
             dragging = DragMode.Seek;
@@ -193,11 +194,17 @@ public sealed class Waveform : Control
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        dragging = DragMode.None;
+        EndDrag();
         e.Pointer.Capture(null);
     }
 
-    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) => dragging = DragMode.None;
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) => EndDrag();
+
+    private void EndDrag()
+    {
+        if (dragging is DragMode.A or DragMode.B) Model?.SetHandleDrag(false);
+        dragging = DragMode.None;
+    }
 
     private void Drag(double x)
     {

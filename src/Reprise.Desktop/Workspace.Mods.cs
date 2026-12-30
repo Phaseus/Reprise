@@ -2,7 +2,10 @@ using Reprise.Core;
 
 namespace Reprise.Desktop;
 
-internal sealed record ExportItem(SongEdit Edit, string Title, string Detail, string? Issue);
+internal sealed record ExportItem(SongEdit Edit, string Title, string Detail, string? Issue, string OriginalTitle)
+{
+    public TracklistEntry Entry => new(OriginalTitle, Edit.TrackTitle ?? "Unknown replacement", Edit.Id, Edit.IntroId);
+}
 
 public sealed partial class Workspace
 {
@@ -11,10 +14,11 @@ public sealed partial class Workspace
     private ModSettings ModSettingsFor(GameSettings game)
         => ModSettingsFor(game, tracks);
 
-    private static ModSettings ModSettingsFor(GameSettings game, IReadOnlyList<LibraryTrack> library)
+    private ModSettings ModSettingsFor(GameSettings game, IReadOnlyList<LibraryTrack> library)
     {
         var encoder = game.SelectedEncoder;
-        return new(RequireBank(library), game.Assets, game.Ffmpeg, game.PathFor(encoder), game.Vgmstream, encoder);
+        return new(RequireBank(library), game.Assets, game.Ffmpeg, game.PathFor(encoder), game.Vgmstream, encoder)
+            { Metadata = details.GetValueOrDefault(game.Name) };
     }
 
     internal IReadOnlyList<ExportItem> ExportItems() => Game == null ? [] : ExportItems(Game.Name, tracks);
@@ -33,7 +37,8 @@ public sealed partial class Workspace
                 ? library.FirstOrDefault(t => t.Id == item.IntroId && t.BankPath == item.BankPath)?.AudioPath : null;
             var edit = new SongEdit(item.Id, song.ThemeOnly ? null : item.IntroId, song.Replacement ?? item.AudioPath ?? "",
                 loops.Selection, loops.ToArray(), song.Full, song.Fades)
-                { OriginalIntroPath = opening, VolumeMatch = song.VolumeMatch };
+                { OriginalIntroPath = opening, VolumeMatch = song.VolumeMatch,
+                    TrackTitle = replacement ? song.TrackTitle : "Original audio" };
             var loop = edit.Selected;
             string? issue = !item.CanPackage ? "This track does not support mod export." :
                 edit.IntroId != null && item.PairExportIssue != null ? item.PairExportIssue :
@@ -57,8 +62,9 @@ public sealed partial class Workspace
                 timing += "\nReplaces original clip timing and fades with your split and fade settings.";
             if (song.VolumeMatch is { } match) timing += $"\n{MatchDescription(match)}";
             string ids = edit.IntroId == null ? item.Label : $"WEM {item.IntroId} + {item.Id}";
-            items.Add(new(edit, $"{(edit.IntroId == null ? item.Title : item.SetName ?? item.Title)}   ·   {ids}   ·   {source}",
-                $"{timing}   ·   Fade in/out {song.Fades.InMs}/{song.Fades.OutMs} ms", issue));
+            string original = edit.IntroId == null ? item.Title : item.SetName ?? item.Title;
+            items.Add(new(edit, $"{original}   ·   {ids}   ·   {source}",
+                $"{timing}   ·   Fade in/out {song.Fades.InMs}/{song.Fades.OutMs} ms", issue, original));
         }
         return items;
     }
@@ -99,7 +105,7 @@ public sealed partial class Workspace
                 var target = tracks.Single(t => t.Id == edit.Id && t.BankPath == bank);
                 var song = new Song
                 {
-                    Replacement = edit.AudioPath, Full = edit.RepeatFull, Fades = edit.Fades, VolumeMatch = edit.VolumeMatch,
+                    Replacement = edit.AudioPath, TrackTitle = edit.TrackTitle, Full = edit.RepeatFull, Fades = edit.Fades, VolumeMatch = edit.VolumeMatch,
                     ThemeOnly = target.IntroId != null && edit.IntroId == null
                 };
                 song.ReplacementLoops.AddRange(edit.Loops);
@@ -109,6 +115,7 @@ public sealed partial class Workspace
             }
             var affected = switchProject ? songs.Keys.Where(key => key.Game == game).Select(key => key.Track) : updates.Keys;
             var titles = affected.Where(t => songs[(game, t)].Modified).Select(t => t.Title).ToArray();
+            if (switchProject && DetailsChanged(game)) titles = [.. titles, "Mod details"];
             bool needsConfirmation = switchProject ? HasUnsavedChanges : titles.Length > 0;
             if (needsConfirmation && !await confirm(string.Join(Environment.NewLine, titles)))
             {
@@ -127,6 +134,10 @@ public sealed partial class Workspace
             {
                 ClearAudio();
             }
+            // Merging songs into an existing project must never silently replace its attribution.
+            if (switchProject || !activeProjects.ContainsKey(game) && Metadata == null &&
+                !songs.Any(p => p.Key.Game == game && p.Value.Modified))
+                details[game] = pending.Metadata;
             imports.Add((game, pending));
             accepted = true;
             foreach (var (item, song) in updates)

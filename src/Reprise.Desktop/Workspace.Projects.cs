@@ -7,6 +7,25 @@ public sealed record ProjectFile(string FilePath, DateTime Modified, long Bytes)
     public string Name => Path.GetFileNameWithoutExtension(FilePath);
     public bool IsArchive => FilePath.EndsWith(".pak", StringComparison.OrdinalIgnoreCase);
     public string Kind => IsArchive ? "Unreal Archive" : "Reprise Project";
+    public string? ModVersion { get; private init; }
+    public string Description => ModVersion == null ? Kind : $"{Kind}   ·   Version {ModVersion}";
+
+    internal async Task<ProjectFile> WithVersionAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            var metadata = IsArchive ? OmegaStrikersPackage.ReadMetadata(FilePath)
+                : await ModProject.ReadMetadataAsync(FilePath, token);
+            return this with { ModVersion = metadata?.ModVersion };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            // Keep unsupported archives visible. Files… reports the specific problem on inspection.
+            System.Diagnostics.Trace.TraceWarning("Could not read mod version for {0}: {1}", Name, ex.Message);
+            return this;
+        }
+    }
     public string ActionLabel => IsArchive ? "Import" : "Open";
     public string ActionName => IsArchive ? $"Import {Name} into a new project" : $"Open project {Name}";
     public string LastSaved => Modified.ToLocalTime().ToString("dd MMM yyyy   HH:mm");
@@ -45,24 +64,55 @@ internal sealed record PendingProject(GameSettings Game, string? Target, string[
 public sealed partial class Workspace
 {
     private readonly Dictionary<string, string> activeProjects = [];
+    private readonly Dictionary<string, ModMetadata?> details = [];
+    private readonly Dictionary<string, ModMetadata?> savedDetails = [];
+    public ModMetadata? Metadata => Game == null ? null : details.GetValueOrDefault(Game.Name);
+    private bool DetailsChanged(string game) => details.GetValueOrDefault(game) != savedDetails.GetValueOrDefault(game);
+
+    internal void SetMetadata(ModMetadata? value)
+    {
+        if (Game == null || IsWorking) return;
+        value?.Validate();
+        details[Game.Name] = value;
+        Changed(nameof(Metadata), nameof(HasUnsavedChanges), nameof(ProjectState));
+    }
     // A close-time save uses the last scan for that game, including tracks hidden by filters.
     private readonly Dictionary<string, (GameSettings Game, IReadOnlyList<LibraryTrack> Tracks)> openLibraries = [];
-    private sealed record SavedLoops(int Selection, LoopRegion[] Regions)
+    private sealed record SavedLoops(int Selection, LoopRegion[] Regions, int Rate, int Frames)
     {
-        public SavedLoops(LoopList loops) : this(loops.Selection, loops.ToArray()) { }
+        public SavedLoops(LoopList loops) : this(loops.Selection, loops.ToArray(), loops.Rate, loops.Frames) { }
+        public void Restore(LoopList loops)
+        {
+            loops.Clear();
+            loops.AddRange(Regions);
+            (loops.Selection, loops.Rate, loops.Frames) = (Selection, Rate, Frames);
+        }
         public bool Matches(LoopList loops) => Selection == loops.Selection && Regions.SequenceEqual(loops);
     }
 
     // Keep editor values only. Decoded audio, playback position and preview mode are transient.
-    private sealed record SavedSong(string? Replacement, bool Full, bool ThemeOnly, AudioFades Fades, VolumeMatch? VolumeMatch,
+    private sealed record SavedSong(string? Replacement, string? TrackTitle, bool Full, bool ThemeOnly, AudioFades Fades, VolumeMatch? VolumeMatch,
         SavedLoops Original, SavedLoops Set, SavedLoops Imported)
     {
-        public SavedSong(Song song) : this(song.Replacement, song.Full, song.ThemeOnly, song.Fades, song.VolumeMatch,
+        public SavedSong(Song song) : this(song.Replacement, song.TrackTitle, song.Full, song.ThemeOnly, song.Fades, song.VolumeMatch,
             new(song.OriginalLoops), new(song.SetLoops), new(song.ReplacementLoops)) { }
 
-        public bool Matches(Song song) => Replacement == song.Replacement && Full == song.Full &&
+        public bool Matches(Song song) => Replacement == song.Replacement && TrackTitle == song.TrackTitle && Full == song.Full &&
             ThemeOnly == song.ThemeOnly && Fades == song.Fades && VolumeMatch == song.VolumeMatch && Original.Matches(song.OriginalLoops) &&
             Set.Matches(song.SetLoops) && Imported.Matches(song.ReplacementLoops);
+
+        public void Restore(Song song)
+        {
+            song.Replacement = Replacement;
+            song.TrackTitle = TrackTitle;
+            song.Full = Full;
+            song.ThemeOnly = ThemeOnly;
+            song.Fades = Fades;
+            song.VolumeMatch = VolumeMatch;
+            Original.Restore(song.OriginalLoops);
+            Set.Restore(song.SetLoops);
+            Imported.Restore(song.ReplacementLoops);
+        }
     }
     public IReadOnlyList<ProjectFile> Projects { get; private set; } = [];
     public string ProjectFolder { get; private set; } = "";
@@ -71,18 +121,19 @@ public sealed partial class Workspace
     internal string? SaveTarget => Game == null ? null : SaveTargetFor(Game.Name);
     private string? SaveTargetFor(string game) => activeProjects.GetValueOrDefault(game) is { } path &&
         path.EndsWith(".reprise", StringComparison.OrdinalIgnoreCase) ? path : null;
-    public bool HasUnsavedChanges => Game is { } game && songs.Any(pair => pair.Key.Game == game.Name && pair.Value.Unsaved);
-    internal bool HasPendingProjects => songs.Values.Any(song => song.Unsaved);
+    public bool HasUnsavedChanges => Game is { } game && (DetailsChanged(game.Name) ||
+        songs.Any(pair => pair.Key.Game == game.Name && pair.Value.Unsaved));
+    internal bool HasPendingProjects => details.Keys.Any(DetailsChanged) || songs.Values.Any(song => song.Unsaved);
 
     internal async Task<bool> ReviewProjectsAsync(Func<PendingProject, Task<CloseChoice>> ask,
         Func<PendingProject, Task<bool>> save)
     {
         // Discard is permission to exit only. A later Cancel must leave every draft intact.
-        var pending = songs.Where(pair => pair.Value.Unsaved).GroupBy(pair => pair.Key.Game)
-            .OrderByDescending(group => group.Key == Game?.Name).ToArray();
-        foreach (var group in pending)
+        var pending = songs.Where(pair => pair.Value.Unsaved).Select(pair => pair.Key.Game)
+            .Union(details.Keys.Where(DetailsChanged)).OrderByDescending(name => name == Game?.Name).ToArray();
+        foreach (var key in pending)
         {
-            var (game, library) = openLibraries[group.Key];
+            var (game, library) = openLibraries[key];
             string? issue = null;
             if (HasUnavailableEdits(game.Name, library))
                 issue = "Restore the missing tracks before saving.";
@@ -90,8 +141,9 @@ public sealed partial class Workspace
                 issue = "All edits were reverted. The saved project stays unchanged because empty projects cannot be saved.";
             else if (FindBank(library) == null || library.Any(t => !t.CanPackage && songs[(game.Name, t)].Modified))
                 issue = "This project includes preview-only tracks outside a supported bank. Cancel to keep editing.";
-            var project = new PendingProject(game, SaveTargetFor(game.Name),
-                group.Select(pair => pair.Key.Track.Title).ToArray(), issue);
+            var changes = songs.Where(p => p.Key.Game == key && p.Value.Unsaved).Select(p => p.Key.Track.Title).ToList();
+            if (DetailsChanged(key)) changes.Add("Mod details");
+            var project = new PendingProject(game, SaveTargetFor(game.Name), changes.ToArray(), issue);
             var choice = await ask(project);
             if (choice == CloseChoice.Discard) continue;
             if (choice != CloseChoice.Save || issue != null || !await save(project)) return false;
@@ -107,6 +159,7 @@ public sealed partial class Workspace
 
     private void MarkEdited()
     {
+        Changed(nameof(CanUndo), nameof(CanRedo), nameof(UndoHint), nameof(RedoHint));
         if (ModifiedOnly && track != null && Current.Modified != Filtered.Contains(track))
             Filter();
         if (track != null && Game != null)
@@ -134,8 +187,13 @@ public sealed partial class Workspace
     private void MarkSaved(string game, string path)
     {
         activeProjects[game] = path;
+        savedDetails[game] = details.GetValueOrDefault(game);
         foreach (var (key, song) in songs)
-            if (key.Game == game) song.Saved = song.Modified ? new(song) : null;
+            if (key.Game == game)
+            {
+                song.Saved = song.Modified ? new(song) : null;
+                song.Group = null;
+            }
     }
 
     // A rescan can hide an edited track until its original bank or profile is restored.
@@ -158,7 +216,13 @@ public sealed partial class Workspace
         {
             string directory = ExportDirectory;
             ProjectFolder = directory;
-            var files = await Task.Run(() => ProjectFile.Discover(directory, op.Token), op.Token);
+            var files = await Task.Run(async () =>
+            {
+                var found = ProjectFile.Discover(directory, op.Token);
+                for (int i = 0; i < found.Length; i++)
+                    found[i] = await found[i].WithVersionAsync(op.Token);
+                return found;
+            }, op.Token);
             if (loading != op) return;
             Projects = files;
             ProjectMessage = files.Length == 0 ? "No projects or archives yet. Edit a song and choose Save as, or open a file from another folder." : "";
@@ -246,6 +310,8 @@ public sealed partial class Workspace
             songs.Remove(key);
         foreach (var item in tracks) songs[(game, item)] = new();
         activeProjects.Remove(game);
+        details.Remove(game);
+        savedDetails.Remove(game);
         Replacement = InSet = false;
         var previous = imports.Where(entry => entry.Game == game).Select(entry => entry.Mod).ToArray();
         imports.RemoveAll(entry => entry.Game == game);

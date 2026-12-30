@@ -331,11 +331,20 @@ Reprise checks the generated bank against the original and verifies all
 archive entries before publishing. It never installs the mod. See the
 [packaging guide and manual listening test](docs/mod-packaging.md).
 
-## Desktop roadmap
+The Sound Library supports [per-song undo and redo](docs/desktop.md#undo-and-redo).
+Use the [tracklist generator](docs/desktop.md#generate-a-tracklist) to
+copy or save song credits for your upload. Juliette and Vyce support
+paired intro and theme export on the supported Omega Strikers bank.
 
-The [desktop roadmap](docs/desktop.md#planned-mod-manager) includes
-additional playlist layouts and a lightweight mod
-manager for installation, backup, restoration and removal.
+## Sharing mods
+
+[Mod details](docs/desktop.md#mod-details) let you credit the author,
+label each release with a mod version, add a cover image and link to a
+download page. GitHub, GameBanana and Thunderstore links support an
+[on-demand release check](docs/desktop.md#check-a-mod-release).
+You can keep the details
+in the project and omit them from the Pak. Game-specific installation,
+backup and removal belong in a separate program.
 
 ## Compatibility and project layout
 

@@ -8,9 +8,9 @@ internal static partial class PakV3
     private const int MaxEntries = 257;
 
     // Keep the serialized mount and names for verification. Only canonical numeric WEMs
-    // and the exact bank path may be staged, regardless of the mount.
+    // and the exact bank path may be staged. Optional details stay in memory.
     internal static (string Mount, List<(string Name, long Length)> Entries, uint[] Ids)
-        ReadMusicIndex(FileStream pak, long? bankLength)
+        ReadMusicIndex(FileStream pak, long? bankLength, Action<ModMetadata>? readDetails = null)
     {
         if (pak.Length < FooterSize) throw new InvalidDataException("Truncated Pak footer.");
         pak.Position = pak.Length - FooterSize;
@@ -32,7 +32,7 @@ internal static partial class PakV3
         index.BaseStream.Position = 0;
         RequireString(index, mount);
         int count = index.ReadInt32();
-        if (count is < 1 or > MaxEntries) throw new InvalidDataException("Invalid music Pak entry count.");
+        if (count is < 1 or > MaxEntries + 1) throw new InvalidDataException("Invalid music Pak entry count.");
         var entries = new List<(string Name, long Length)>();
         var ids = new HashSet<uint>();
         long offset = 0;
@@ -47,11 +47,28 @@ internal static partial class PakV3
             if (position != offset || dataSize is <= 0 or > uint.MaxValue || dataSize > start - offset - HeaderSize ||
                 index.ReadInt64() != dataSize || index.ReadInt32() != 0)
                 throw new InvalidDataException($"Unsupported compression or invalid size at Pak offset {offset}.");
-            index.ReadBytes(20);
+            var checksum = index.ReadBytes(20);
             if (index.ReadByte() != 0 || index.ReadInt32() != 0)
                 throw new InvalidDataException("Unsupported Pak flags.");
             string relative = mediaRoot ? "Media/" + name : name;
-            if (relative == "Event/mus.bnk" && !bank && (bankLength == null || dataSize == bankLength))
+            if (!mediaRoot && i == count - 1 && IsDetailsPath(name) && dataSize <= ModMetadata.MaxBytes)
+            {
+                if (readDetails != null)
+                {
+                    // Only read the bounded final entry when browsing without extracting audio.
+                    pak.Position = offset;
+                    byte[] data = new byte[(int)dataSize];
+                    using var payload = new MemoryStream(data, writable: false);
+                    var local = ReadHeader(footer, 0, new Input(name, payload));
+                    pak.ReadExactly(data);
+                    if (!checksum.AsSpan().SequenceEqual(local) || !SHA1.HashData(data).AsSpan().SequenceEqual(local))
+                        throw new InvalidDataException("Mod details checksum mismatch.");
+                    readDetails(ModMetadata.Parse(name, data));
+                }
+            }
+            else if (i >= MaxEntries)
+                throw new InvalidDataException("Too many music entries.");
+            else if (relative == "Event/mus.bnk" && !bank && (bankLength == null || dataSize == bankLength))
                 bank = true;
             else if (relative.Length <= 10 || !uint.TryParse(relative.AsSpan(6, relative.Length - 10), out uint id) ||
                 id == 0 || relative != $"Media/{id}.wem" || !ids.Add(id))
@@ -65,7 +82,12 @@ internal static partial class PakV3
         return (mount, entries, ids.ToArray());
     }
 
-    internal static async Task<uint[]> ReadMusicAsync(string path, string directory, long bankLength, CancellationToken token)
+    private static bool IsDetailsPath(string name) => name.Length == 45 &&
+        name.StartsWith("Reprise/", StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal) &&
+        !name.AsSpan(8, 32).ContainsAnyExcept("0123456789ABCDEF");
+
+    internal static async Task<uint[]> ReadMusicAsync(string path, string directory, long bankLength, CancellationToken token,
+        Action<ModMetadata>? onMetadata = null)
     {
         await using var pak = File.OpenRead(path);
         var (mount, entries, ids) = ReadMusicIndex(pak, bankLength);
@@ -77,6 +99,13 @@ internal static partial class PakV3
             foreach (var entry in entries)
             {
                 pak.Position += HeaderSize;
+                if (IsDetailsPath(entry.Name))
+                {
+                    byte[] data = new byte[checked((int)entry.Length)];
+                    await pak.ReadExactlyAsync(data, token);
+                    inputs.Add(new(entry.Name, new MemoryStream(data, writable: false)));
+                    continue;
+                }
                 var pathInStage = Path.Combine(directory, Path.GetFileName(entry.Name));
                 var file = new FileStream(pathInStage, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
                 inputs.Add(new(entry.Name, file));
@@ -89,6 +118,11 @@ internal static partial class PakV3
                 }
             }
             await VerifyAsync(pak, mount, inputs.ToArray(), token);
+            if (inputs[^1].Data is MemoryStream details)
+            {
+                var metadata = ModMetadata.Parse(inputs[^1].Name, details.ToArray());
+                onMetadata?.Invoke(metadata);
+            }
             return ids;
         }
         finally

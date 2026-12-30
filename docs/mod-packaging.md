@@ -72,8 +72,8 @@ match the expected edits byte for byte, including preservation of unknown
 data. Keep generated sets private because they contain game and user audio.
 
 The writer targets an uncompressed, unencrypted Pak v3 with mount
-`../../../OmegaStrikers/Content/WwiseAudio/`. The only allowed destinations
-are `Event/mus.bnk` and `Media/<id>.wem`. Entry names come from the profile
+`../../../OmegaStrikers/Content/WwiseAudio/`. Game entries use
+`Event/mus.bnk` and `Media/<id>.wem`. Entry names come from the profile
 and numeric IDs. No filesystem paths are taken from an archive.
 
 The layout was checked against the installed Unreal Engine PakFile header,
@@ -91,3 +91,33 @@ Existing destinations, protected asset directories, directory links,
 the conversion directory and folders named `Paks` are refused.
 General Pak extraction, compression, IoStore, mod merging, deployment
 and in-game compatibility checks remain outside this command.
+
+## Optional mod details
+
+The private REPRISE1 manifest has an optional `Metadata` object covered
+by the existing index checksum. Desktop Pak exports can include the same
+object as UTF-8 JSON in a single final uncompressed entry under the
+WwiseAudio mount. Its name is `Reprise/<ID>.json`, where ID is the first
+16 bytes of the SHA-256 digest of the JSON in uppercase hexadecimal.
+The identifier checks consistency and avoids collisions between different
+details. It does not authenticate the author. There is no trailing data
+after the Pak footer. The media-only mount does not allow this entry.
+
+Version 1 uses `Version` (the schema number 1), optional `ModVersion`
+(an author-supplied release label up to 64 characters, omitted if blank),
+`Name`, `Author`, `DownloadSource` (an
+HTTPS page or empty string) and `ImageRgba` (null or unpadded Base64url
+encoding of 256 × 256 premultiplied RGBA8 pixels, top row first).
+Names are limited to 120 characters each, the address to 2048 and the
+Pak entry to 384 KiB. Only the public details go in this entry.
+Reprise checks the path, bounds and checksums and reads it in memory.
+It never stages this file as audio or follows its URL automatically.
+Readers that reject unknown JSON properties may require a newer Reprise
+build to open a Pak containing `ModVersion`.
+
+Tests compare the game entries including local headers byte for byte
+with and without details. A local Omega Strikers test using a synthetic
+tone and the supported bank also preserved the bank and both WEMs.
+UE 5.1 UnrealPak listed all four entries. These checks do not establish
+in-game behavior. Compare the same edit with and without details in
+separate game sessions, checking loading, the intro and repeated loops.

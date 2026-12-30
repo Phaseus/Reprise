@@ -40,6 +40,15 @@ public static class OmegaStrikersPackage
     internal const string OriginalSha256 = "E9B18FC6D15173AFEF6859190C460BCF95C6C75C1A6E4E7097C6C20CEE101A01";
     internal const string Mount = "../../../OmegaStrikers/Content/WwiseAudio/";
 
+    /// <summary>Checks the index and optional details without extracting or decoding audio.</summary>
+    public static ModMetadata? ReadMetadata(string path)
+    {
+        using var pak = File.OpenRead(path);
+        ModMetadata? metadata = null;
+        PakV3.ReadMusicIndex(pak, null, value => metadata = value);
+        return metadata;
+    }
+
     /// <summary>Lists indexed paths relative to WwiseAudio without extracting or validating payloads.</summary>
     public static string[] ListFiles(string path)
     {
@@ -66,7 +75,8 @@ public static class OmegaStrikersPackage
         CreateAsync(conversionDirectory, originalBank, outputPath, OriginalSha256, token, conversion);
 
     internal static async Task<PackageReport> CreateAsync(string conversionDirectory, string originalBank,
-        string outputPath, string referenceHash, CancellationToken token, ConversionReport? conversion = null)
+        string outputPath, string referenceHash, CancellationToken token, ConversionReport? conversion = null,
+        ModMetadata? metadata = null)
     {
         token.ThrowIfCancellationRequested();
         string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(conversionDirectory));
@@ -110,7 +120,7 @@ public static class OmegaStrikersPackage
                 65536, FileOptions.Asynchronous))
             {
                 cleanup = true;
-                var files = await PakV3.WriteAsync(pak, Mount, inputs.ToArray(), token);
+                var files = await PakV3.WriteAsync(pak, Mount, inputs.ToArray(), token, metadata);
                 pak.Flush(flushToDisk: true);
                 pak.Position = 0;
                 string hash = Convert.ToHexString(await SHA256.HashDataAsync(pak, token));

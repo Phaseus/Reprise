@@ -304,6 +304,97 @@ half the repeating section. Loops shorter than four frames skip blending.
 supports crossfades on [export](#export) for supported custom loops.
 See [audio processing details](audio-conversion.md#loop-crossfades).
 
+## Undo and redo
+
+In the Sound Library, use **Undo** (Ctrl+Z) or **Redo** (Ctrl+Y or
+Ctrl+Shift+Z). Text fields keep their own shortcuts while focused.
+Each song has up to 100 steps. A handle drag counts as one edit, and
+rapid changes to the same title or spinner are grouped. History covers
+imports, reverts, loops, accepted Loop Assistant changes, fades, volume
+matching and tracklist titles. Playback and zoom do not add steps.
+
+Switching songs or saving keeps history. Undoing back to the saved version
+clears that song's unsaved changes. A new edit clears its redo steps.
+Opening a mod resets history for the songs it loads. History stays in
+memory and ends when you switch projects or close Reprise. Keep imported
+files available so Reprise can reload them when restoring an edit.
+
+## Generate a tracklist
+
+Choose **Tracklist** in the Sound Library to review every modified song,
+including preview edits. For an upload, use **Tracklist** in the export
+review or completion window to list only the selected songs.
+
+Each row maps a game title to its replacement. Paired intros and themes
+share a row. **Include WEM IDs** adds the media numbers. New imports
+start with the filename without its folder or extension. Review filenames
+before sharing and edit **Tracklist title** on the replacement to add
+artist credits or correct a name. Projects remember these titles.
+Older projects and reopened Paks can show **Unknown replacement** until
+you supply a title. Edits using the game's audio show **Original audio**.
+
+Choose plain text, Markdown or Discord formatting. **Copy** puts the
+preview on the clipboard. **Save as…** writes a new UTF-8 `.txt` or
+`.md` file. Choose a different name if the file already exists.
+
+## Mod details
+
+After editing a song, choose **Mod details** in the Sound Library or
+Projects. The export review also offers this editor. The optional display
+name can differ from the output filename. **Mod version** is an optional
+release label of up to 64 characters. Projects shows the label beside the
+file type for both projects and Paks. Older files can leave it unspecified.
+Add the author, a PNG or JPEG
+image and an HTTPS download page. Reprise fits the image into a 256 × 256
+square with transparent padding. It stores the thumbnail without the
+original path or photo metadata. The input limit is 16 MiB, 16,777,216
+pixels and 8192 pixels per side.
+
+**Apply** changes the current project. Save to keep those edits. Clear
+the fields and remove the image to remove the details. Projects retain
+details when **Include details in Pak** is unchecked. The checkbox appears
+when details exist and starts checked each time you export. Review public
+credits and the entire URL before sharing. Avoid private download tokens.
+The Mod Reconciler starts with blank details for a combined export.
+
+In **Projects**, choose **Files…** and then **Mod details…** to inspect
+saved details without loading the audio. The button appears only for
+files containing details. Open the project or import the Pak to edit
+them. Importing into a blank project adopts the mod's details. Merging
+songs into an existing project preserves the current attribution.
+**Open page** opens a browser on request. Links and credits are supplied
+by the author and are unverified.
+
+### Check a mod release
+
+Reprise recognizes these HTTPS download pages and shows a check button
+for the matching site. The check runs only when you click the button.
+
+| Button | Download page | What Reprise checks |
+| --- | --- | --- |
+| **Check GitHub** | Repository or release link | The repository's latest public stable release tag. **View latest** opens that release even when the saved link points to an older tag. |
+| **Check GameBanana** | `gamebanana.com/mods/<id>` | The version on the mod page via API v11. Obsolete submissions and missing versions require manual review. Separate `/sounds/` pages use **Open page**. |
+| **Check Thunderstore** | `thunderstore.io/c/<community>/p/<publisher>/<package>/` or `thunderstore.io/package/<publisher>/<package>/` | The latest active version of the matching package, even when the saved page points to an older version. Deprecated packages require manual review. |
+
+These checks use public data without a sign-in. Reprise sends the repository
+name and owner to GitHub, the mod ID to GameBanana or the publisher
+and package name to Thunderstore.
+It omits the saved link's query parameters, local version, image and audio.
+A page or repository can contain multiple files. Check that the published
+version applies to your particular download.
+
+Numeric versions with one to four parts can include a leading `v`.
+For example, `v1.10` is newer than `1.9` and matches `1.10.0`.
+Different preview or custom labels require manual comparison. For
+all other sites, use **Open page** to visit the author's saved link
+in your browser. This also works if Thunderstore's experimental API
+changes or becomes unavailable. Opening a mod never initiates an
+update check. Reprise does not install or update mods.
+
+Older readers that accept only WEMs and a bank may reject Paks with
+details. Uncheck **Include details in Pak** for the original layout.
+See the [archive verification notes](mod-packaging.md#optional-mod-details).
+
 ## Export
 
 For an eligible single-song playlist, import a replacement, pause where
@@ -343,8 +434,10 @@ Choose **Export mod** to review the current game's modified songs, even
 while viewing another track. Reprise remembers each song's selected loop.
 All eligible songs start checked. Review the titles, media IDs, active loops,
 repeat choices and fades. Uncheck songs to leave them out of both files.
-Disabled rows explain what needs attention. Paired edits for Juliette and
-Vyce use unsupported clip timing and remain preview only. Choose **Confirm
+Disabled rows explain what needs attention. Juliette and Vyce support
+paired export on the supported Omega Strikers bank. Reprise replaces
+their original clip timing and fades with your split and fade settings.
+Check the transitions in game after export. Choose **Confirm
 export** to start. The completion window lists the songs saved and the Pak
 path. If verification fails, a dialog shows the error and your edits remain
 open for another attempt. Temporary folders disappear after either outcome.
@@ -502,26 +595,22 @@ A missing `mus.bnk` in a mod is a warning. These files remain selectable.
 **Game timing** keeps the original schedule, so a replacement can cut off
 or repeat early. **Mod timing** carries verified bank changes. Even if two
 WEMs are byte-identical, different timing requires a choice. If no selected
-track needs bank edits, the combined Pak contains only WEMs. The original
+track needs bank edits, the combined Pak omits the bank. The original
 game bank is still needed to identify supported sources.
 
 The reader accepts uncompressed Pak v3 audio overlays mounted at the
 Omega Strikers `WwiseAudio/` folder with numeric `Media/*.wem` files and
-an optional `Event/mus.bnk`, or directly at `WwiseAudio/Media/` with
+an optional `Event/mus.bnk` and optional Reprise details, or directly at `WwiseAudio/Media/` with
 numeric WEM filenames. It rejects extra assets, unsupported bank revisions,
 unexplained bank edits and compressed or encrypted entries. The list
 shows packaged replacements, including any unchanged media bundled by
 a mod author. Original WEMs are not required for this check. Playback in
 the game remains unverified.
 
-## Planned mod manager
+## Mod installation
 
-A later, separate component will manage installation, backup, restore
-and uninstall. It should keep a per-game history of installed files and
-hashes, detect conflicting overrides, verify backups before changes, and
-protect unrelated user changes on removal. Keep the file operations
-independent of the desktop UI and game profile so other tools can reuse
-them. Reprise currently generates mods only.
+Reprise creates and inspects mods. Installation, backup, restoration and
+removal depend on the game and belong in a separate program.
 
 ## Development and distribution
 

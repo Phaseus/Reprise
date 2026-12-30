@@ -17,7 +17,8 @@ internal static partial class PakV3
     internal sealed record Input(string Name, Stream Data);
     private sealed record Entry(Input Input, long Offset, byte[] Digest, PackagedFile File);
 
-    internal static async Task<PackagedFile[]> WriteAsync(Stream pak, string mount, Input[] inputs, CancellationToken token)
+    internal static async Task<PackagedFile[]> WriteAsync(Stream pak, string mount, Input[] inputs, CancellationToken token,
+        ModMetadata? metadata = null)
     {
         if (pak.Length != 0 || pak.Position != 0 || inputs.Length is < 1 or > MaxEntries ||
             inputs.Select(i => i.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != inputs.Length)
@@ -26,6 +27,16 @@ internal static partial class PakV3
             !SafeRelativePath(mount[9..^1]) || inputs.Any(i => !SafeRelativePath(i.Name) || i.Data.Length == 0))
             throw new InvalidDataException("Unsafe package path or empty input.");
 
+        using var details = new MemoryStream();
+        if (metadata != null)
+        {
+            metadata.Validate();
+            System.Text.Json.JsonSerializer.Serialize(details, metadata);
+            var name = ModMetadata.EntryName(details.ToArray());
+            if (details.Length > ModMetadata.MaxBytes || inputs.Any(i => i.Name.StartsWith("Reprise/", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Invalid or duplicate mod details.");
+            inputs = [.. inputs, new Input(name, details)];
+        }
         var entries = new List<Entry>();
         using var writer = new BinaryWriter(pak, Encoding.ASCII, leaveOpen: true);
         foreach (var input in inputs)

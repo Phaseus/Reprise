@@ -82,6 +82,7 @@
             <TextBlock Text="{Binding ProjectState}" Classes="hint"/>
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" IsEnabled="{Binding !IsWorking}">
+            <Button Content="Mod details" Click="EditDetails" IsEnabled="{Binding CanExport}"/>
             <Button Content="New project" Click="NewProject" IsEnabled="{Binding HasGame}"/>
             <Button Content="Save as…" Classes="primary" Click="SaveProjectAs" IsEnabled="{Binding CanExport}"
                     ToolTip.Tip="Choose a project name and save all edited songs without creating a Pak"/>
@@ -111,7 +112,7 @@
                       <PathIcon Data="{StaticResource Folder}" Foreground="{StaticResource Accent}" Width="19" Height="19"/>
                       <StackPanel Grid.Column="1" Spacing="4" ToolTip.Tip="{Binding FilePath}">
                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding Kind}" Classes="hint"/>
+                        <TextBlock Text="{Binding Description}" Classes="hint" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Description}"/>
                       </StackPanel>
                       <TextBlock Grid.Column="2" Text="{Binding LastSaved}" Classes="hint"/>
                       <TextBlock Grid.Column="3" Text="{Binding Size}" Classes="hint" HorizontalAlignment="Right"/>
@@ -202,8 +203,19 @@
           <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="12,10">
             <Grid RowDefinitions="Auto,Auto" RowSpacing="6">
               <StackPanel Spacing="6">
-                <Button Click="OpenMod" Content="Open mod" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
-                <Button x:Name="ReconcileButton" Classes="active" Click="Reconcile" Content="Mod Reconciler" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                  <Button Content="↶  Undo" Click="UndoEdit" ToolTip.Tip="{Binding UndoHint}" IsEnabled="{Binding CanUndo}" HorizontalAlignment="Stretch"/>
+                  <Button Grid.Column="1" Content="↷  Redo" Click="RedoEdit" ToolTip.Tip="{Binding RedoHint}" IsEnabled="{Binding CanRedo}" HorizontalAlignment="Stretch"/>
+                </Grid>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                  <Button Click="OpenMod" Content="Open mod" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
+                  <Button Grid.Column="1" Click="ShowTracklist" Content="Tracklist" HorizontalAlignment="Stretch" IsEnabled="{Binding CanExport}"
+                          ToolTip.Tip="Copy or save a list of all edited songs"/>
+                </Grid>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                  <Button Click="EditDetails" Content="Mod details" HorizontalAlignment="Stretch" IsEnabled="{Binding CanExport}"/>
+                  <Button Grid.Column="1" x:Name="ReconcileButton" Classes="active" Click="Reconcile" Content="Mod Reconciler" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsWorking}"/>
+                </Grid>
               </StackPanel>
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
               <Button x:Name="AddGameButton" Classes="flat" Click="AddGame" IsEnabled="{Binding !Exporting}"><StackPanel Orientation="Horizontal" Spacing="11"><PathIcon Data="{StaticResource Folder}"/><TextBlock Text="Add game"/></StackPanel></Button>
@@ -365,6 +377,11 @@
                                ToolTip.Tip="Scroll over A or B. Up moves later, down moves earlier."/>
               </Grid>
               <StackPanel Spacing="5" IsEnabled="{Binding HasAudio}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" IsVisible="{Binding ShowVolumeMatch}">
+                  <TextBlock Classes="hint" Text="Tracklist title"/>
+                  <TextBox Grid.Column="1" Text="{Binding TrackTitle, Mode=TwoWay}" MaxLength="255" Watermark="Artist — Song title"
+                           AutomationProperties.Name="Tracklist title" ToolTip.Tip="This title appears in the shareable tracklist."/>
+                </Grid>
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" IsVisible="{Binding ShowVolumeMatch}" Margin="0,0,0,5">
                   <Button Content="{Binding VolumeAction}" Classes.active="{Binding VolumeMatched}" Click="MatchVolume"
                           IsEnabled="{Binding !IsWorking}" Padding="12,6"

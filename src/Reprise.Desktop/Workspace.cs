@@ -17,7 +17,12 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     private sealed class Song
     {
         public SavedSong? Saved;
+        public List<HistoryStep> Undo { get; } = [];
+        public List<HistoryStep> Redo { get; } = [];
+        public string? Group;
+        public long LastChange;
         public string? Replacement;
+        public string? TrackTitle;
         public bool Full;
         public bool ThemeOnly;
         public AudioFades Fades;
@@ -149,6 +154,24 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     public bool HasTrack => track != null;
     public bool ShowEditor => HasTrack || Replacement;
     public bool HasReplacement => Current.Replacement != null;
+    public string TrackTitle
+    {
+        get => Current.TrackTitle ?? "";
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value)) value = "";
+            if (!Replacement || IsWorking || !HasReplacement || value == TrackTitle) return;
+            if (!Tracklist.IsTitle(value))
+            {
+                Status = "Use a song title without a file path or line breaks.";
+                Changed(nameof(TrackTitle));
+                return;
+            }
+            Remember("tracklist title", "title");
+            Current.TrackTitle = value.Length == 0 ? null : value;
+            MarkEdited();
+        }
+    }
     public bool Replacement { get; private set; }
     public bool HasAudio => Audio != null;
     public PreviewAudio? Audio { get; private set; }
@@ -223,6 +246,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     private void SetFades(AudioFades fades)
     {
         if (Current.Fades == fades || fades.InMs is < 0 or > 60000 || fades.OutMs is < 0 or > 60000) return;
+        Remember("fade", Current.Fades.InMs != fades.InMs ? "fade in" : "fade out");
         Current.Fades = fades;
         MarkEdited();
         player?.Cursor.SetFades(fades);
@@ -384,8 +408,9 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     internal Task RevertAsync()
     {
         if (!CanRevert || Game == null || track == null) return Task.CompletedTask;
+        Remember("revert");
         selectedRegion = 0;
-        songs[(Game.Name, track)] = new() { Saved = Current.Saved };
+        new SavedSong(new Song()).Restore(Current);
         MarkEdited();
         return LoadAsync(false);
     }
@@ -416,9 +441,13 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     {
         if (Exporting)
             return Task.CompletedTask;
+        if (HasTrack || HasReplacement) Remember("replace audio");
         Current.ThemeOnly = false;
         Current.VolumeMatch = null;
         Current.Replacement = path;
+        string title = Path.GetFileNameWithoutExtension(path);
+        Current.TrackTitle = Tracklist.IsTitle(title) && !string.IsNullOrWhiteSpace(title) ? title : null;
+        selectedRegion = 0;
         Current.ReplacementLoops.Clear();
         Current.ReplacementLoops.Selection = Current.ReplacementLoops.Frames = 0;
         MarkEdited();
@@ -525,17 +554,18 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
             repeat = RepeatMode.Continuous;
         }
         Default = new(name, start, end, repeat) { RepeatFromStart = InSet && Current.Full && start == 0 };
-        SelectRegion(Custom.Selection);
+        ActivateRegion(Custom.Selection);
     }
 
     public void SetFull(bool full)
     {
         if (Full == full) return;
+        Remember("repeat choice");
         if (IsCustom)
         {
             Custom[selectedRegion - 1] = Region with { RepeatFromStart = full };
             MarkEdited();
-            SelectRegion(selectedRegion);
+            ActivateRegion(selectedRegion);
             return;
         }
         Current.Full = full;
@@ -545,8 +575,13 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
 
     public void SelectRegion(int index)
     {
-        if (index < 0 || index > Custom.Count || Audio == null)
-            return;
+        if (index < 0 || index > Custom.Count || Audio == null || index == selectedRegion) return;
+        Remember("select loop");
+        ActivateRegion(index);
+    }
+
+    private void ActivateRegion(int index)
+    {
         selectedRegion = index;
         NotifyRegion();
     }
@@ -560,8 +595,9 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
             Status = "Pause inside the song where the intro should end, then choose Create intro.";
             return;
         }
+        Remember("create intro");
         Custom.Add(new("Custom", split, Audio.Frames, RepeatMode.Continuous));
-        SelectRegion(Custom.Count);
+        ActivateRegion(Custom.Count);
         Status = "Intro ends at A. Set B to the loop end and choose what plays next.";
     }
 
@@ -570,15 +606,17 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         if (Audio == null) return;
         int length = Math.Max(1, Audio.Frames / 4);
         int start = Math.Min(Frame, Audio.Frames - length);
+        Remember("add loop");
         Custom.Add(new("Custom", start, start + length, RepeatMode.Continuous));
-        SelectRegion(Custom.Count);
+        ActivateRegion(Custom.Count);
     }
 
     public void DeleteRegion()
     {
         if (!IsCustom) return;
+        Remember("delete loop");
         Custom.RemoveAt(selectedRegion - 1);
-        SelectRegion(0);
+        ActivateRegion(0);
     }
 
     public void EditRegion(int start, int end, int mode)
@@ -591,6 +629,8 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
     private void ApplyLoop(LoopRegion edited)
     {
         edited.Validate(Audio!.Frames);
+        if (IsCustom && edited == Region) return;
+        Remember("loop edit", draggingHandle ? "drag" : null);
         if (!IsCustom)
         {
             Custom.Add(edited);
@@ -737,12 +777,12 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
         : throw new InvalidOperationException("Select a game before exporting.");
 
     public async Task<(string Package, string Project)?> ExportAsync(string modName, IReadOnlyList<SongEdit> selected,
-        PakOverwrite? overwrite = null)
+        PakOverwrite? overwrite = null, bool includePakMetadata = true)
     {
         if (!CanExport || Game is not { } game) return null;
         if (!File.Exists(game.Ffmpeg))
             throw new InvalidOperationException("Choose FFmpeg in Game settings.");
-        var settings = ModSettingsFor(game);
+        var settings = ModSettingsFor(game) with { IncludePakMetadata = includePakMetadata };
         if (settings.Encoder != WemEncoder.NativeVorbis && !File.Exists(settings.EncoderPath))
             throw new InvalidOperationException(settings.Encoder == WemEncoder.Wav2Wem
                 ? "Choose Install wav2wem in Game settings, browse to wav2wem.exe or select an installed Wwise Authoring encoder."
@@ -806,6 +846,7 @@ public sealed partial class Workspace : INotifyPropertyChanged, IDisposable
 
     private void ClearAudio()
     {
+        draggingHandle = false;
         suggestion = null;
         player?.Dispose();
         player = null;

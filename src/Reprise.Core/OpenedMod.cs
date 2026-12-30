@@ -8,6 +8,7 @@ public sealed class OpenedMod : IDisposable
     private readonly Dictionary<uint, (int Rate, int Frames)> formats = [];
     public IReadOnlyDictionary<uint, (int Rate, int Frames)> Formats => formats;
     public bool Recovered { get; private set; }
+    public ModMetadata? Metadata { get; private set; }
     private PreviewAudio? firstPreview;
 
     /// <summary>Transfer the already validated preview to the editor without decoding it twice.</summary>
@@ -35,6 +36,7 @@ public sealed class OpenedMod : IDisposable
                 mod.Recovered = true;
                 using var session = await MusicReconciler.OpenAsync(settings.Bank, [path], referenceHash, token, importing: true);
                 var remaining = session.Options.ToDictionary(o => o.Id);
+                mod.Metadata = session.ImportedDetails;
                 var recovered = new List<SongEdit>();
                 foreach (var track in library.Values.OrderByDescending(t => t.IntroId.HasValue))
                 {
@@ -60,7 +62,8 @@ public sealed class OpenedMod : IDisposable
             {
                 if (await ModProject.HashAsync(settings.Bank, token) != referenceHash)
                     throw new InvalidDataException("Choose the supported original mus.bnk.");
-                mod.Songs = await ModProject.ReadAsync(path, referenceHash, null, mod.directory.FullName, token);
+                mod.Songs = await ModProject.ReadAsync(path, referenceHash, null, mod.directory.FullName, token,
+                    details => mod.Metadata = details);
             }
             // Decode the initially selected song last so no other preview has to be retained.
             foreach (var edit in mod.Songs.Reverse())

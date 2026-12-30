@@ -20,6 +20,7 @@ public sealed partial class Workspace
         if (VolumeMatched)
         {
             if (Playing) TogglePlay();
+            Remember("remove volume match");
             Current.VolumeMatch = null;
             player!.Cursor.SetVolumeMatch(null);
             MarkEdited();
@@ -49,6 +50,7 @@ public sealed partial class Workspace
             if (loading != op || Audio != replacement) return;
             if (Playing) TogglePlay();
             player!.Cursor.SetVolumeMatch(match);
+            Remember("match volume");
             Current.VolumeMatch = match;
             MarkEdited();
             Status = MatchDescription(match);
